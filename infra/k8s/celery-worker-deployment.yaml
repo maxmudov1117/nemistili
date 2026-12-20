@@ -1,0 +1,208 @@
+# =============================================================================
+# Celery Assessment Workers — Priority Queues (high > default > low)
+# Paid & Exam traffic runs on dedicated 'high' pool; free/practice on 'default,low'
+# Autoscaled via KEDA ScaledObject on Redis list length (with HPA fallback)
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker-high
+  namespace: sprachwerk
+  labels:
+    app: celery-worker
+    queue-tier: high
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: celery-worker
+      queue-tier: high
+  template:
+    metadata:
+      labels:
+        app: celery-worker
+        queue-tier: high
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "sprachwerk-worker"
+    spec:
+      serviceAccountName: sprachwerk-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: celery-worker
+          image: ghcr.io/sprachwerk/core-api:latest
+          command:
+            - celery
+            - -A
+            - app.workers.celery_app
+            - worker
+            - --loglevel=info
+            - --queues=high
+            - --concurrency=4
+            - --prefetch-multiplier=1
+            - --max-tasks-per-child=200
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "sprachwerk-celery-worker-high"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: DATABASE_URL
+            - name: CELERY_BROKER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: CELERY_BROKER_URL
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: GEMINI_API_KEY
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "768Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker-default
+  namespace: sprachwerk
+  labels:
+    app: celery-worker
+    queue-tier: default-low
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: celery-worker
+      queue-tier: default-low
+  template:
+    metadata:
+      labels:
+        app: celery-worker
+        queue-tier: default-low
+    spec:
+      serviceAccountName: sprachwerk-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: celery-worker
+          image: ghcr.io/sprachwerk/core-api:latest
+          command:
+            - celery
+            - -A
+            - app.workers.celery_app
+            - worker
+            - --loglevel=info
+            - --queues=default,low
+            - --concurrency=4
+            - --prefetch-multiplier=1
+            - --max-tasks-per-child=200
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "sprachwerk-celery-worker-default"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: DATABASE_URL
+            - name: CELERY_BROKER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: CELERY_BROKER_URL
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1500m"
+              memory: "1536Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: celery-worker-high-scaler
+  namespace: sprachwerk
+spec:
+  scaleTargetRef:
+    name: celery-worker-high
+  minReplicaCount: 3
+  maxReplicaCount: 20
+  pollingInterval: 10
+  cooldownPeriod: 120
+  triggers:
+    - type: redis
+      metadata:
+        addressFromEnv: REDIS_HOST_PORT
+        databaseIndex: "1"
+        listName: high
+        listLength: "4" # Scale aggressively for paid/exam queue
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: celery-worker-default-scaler
+  namespace: sprachwerk
+spec:
+  scaleTargetRef:
+    name: celery-worker-default
+  minReplicaCount: 2
+  maxReplicaCount: 12
+  pollingInterval: 15
+  cooldownPeriod: 180
+  triggers:
+    - type: redis
+      metadata:
+        addressFromEnv: REDIS_HOST_PORT
+        databaseIndex: "1"
+        listName: default
+        listLength: "15"
+    - type: redis
+      metadata:
+        addressFromEnv: REDIS_HOST_PORT
+        databaseIndex: "1"
+        listName: low
+        listLength: "40"

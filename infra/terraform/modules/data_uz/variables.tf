@@ -1,0 +1,12 @@
+variable "name_prefix" { type = string }
+variable "environment" { type = string }
+variable "uz_region" { type = string }
+variable "vpc_cidr" { type = string }
+variable "db_instance_class" { type = string }
+variable "db_allocated_storage" { type = number }
+variable "backup_retention_days" { type = number }
+variable "audio_retention_days" { type = number }
+variable "enable_read_replica" { type = bool }
+variable "pitr_restore_enabled" { type = bool }
+variable "pitr_restore_timestamp" { type = string }
+variable "tags" { type = map(string) }

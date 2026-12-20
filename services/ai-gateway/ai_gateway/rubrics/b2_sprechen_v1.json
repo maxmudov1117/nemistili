@@ -1,0 +1,75 @@
+{
+  "rubric_version": "b2_sprechen_v1",
+  "target_cefr": "B2",
+  "skill": "sprechen",
+  "disclaimer": "Taxminiy baho, rasmiy natija emas",
+  "criteria": [
+    {
+      "id": "task_completion",
+      "label": "Aufgabenerfüllung und Argumentation",
+      "weight": 0.25,
+      "requires_evidence": true,
+      "descriptors": {
+        "B1": "Stellt Thema grundlegend dar, Argumente bleiben einfach.",
+        "B2": "Erörtert Vor- und Nachteile systematisch, vertritt und begründet eine klare Position.",
+        "C1": "Argumentiert überzeugend, abwägend und mit präzisen Beispielen."
+      }
+    },
+    {
+      "id": "coherence",
+      "label": "Kohärenz und Diskurssteuerung",
+      "weight": 0.15,
+      "requires_evidence": true,
+      "descriptors": {
+        "B1": "Einfache lineare Struktur mit begrenzten Verknüpfungsmitteln.",
+        "B2": "Strukturiert Vortrag und Diskussion klar mit vielfältigen Diskursmarkern ('einerseits ... andererseits', 'folglich').",
+        "C1": "Sehr flüssige, kohäsive Diskursführung."
+      }
+    },
+    {
+      "id": "lexical_range",
+      "label": "Wortschatz und Ausdruck",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "B1": "Alltagswortschatz; bei abstrakten Themen deutliche Lücken.",
+        "B2": "Breites Spektrum an abstraktem und fachnahem Wortschatz; kann präzise formulieren und variieren.",
+        "C1": "Hochdifferenzierter Wortschatz mit sicherem Stilregister."
+      }
+    },
+    {
+      "id": "grammatical_accuracy",
+      "label": "Grammatische Korrektheit",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "B1": "Beherrscht Grundstrukturen, macht jedoch wiederholt Fehler in komplexen Sätzen.",
+        "B2": "Gute Beherrschung komplexer Strukturen (Passiv, Konjunktiv II, Relativsätze); Fehler führen nicht zu Missverständnissen.",
+        "C1": "Durchgehend hohe grammatische Präzision."
+      }
+    },
+    {
+      "id": "pronunciation_fluency",
+      "label": "Aussprache und Flüssigkeit",
+      "weight": 0.10,
+      "requires_evidence": true,
+      "acoustic_provider_required": true,
+      "descriptors": {
+        "B1": "Verständlich, aber stockend bei komplexeren Gedanken.",
+        "B2": "Spricht in gleichmäßigem Tempo, klar verständlich, nur kurze Planungspausen.",
+        "C1": "Natürliche, mühelose Flüssigkeit und Intonation."
+      }
+    },
+    {
+      "id": "interaction",
+      "label": "Interaktion und Verhandlung",
+      "weight": 0.10,
+      "requires_evidence": true,
+      "descriptors": {
+        "B1": "Kann auf vertraute Fragen reagieren, übernimmt aber selten Initiative.",
+        "B2": "Greift Argumente des Gesprächspartners auf, widerspricht höflich und verhandelt Kompromisse.",
+        "C1": "Steuert anspruchsvolle Diskussionen souverän."
+      }
+    }
+  ]
+}

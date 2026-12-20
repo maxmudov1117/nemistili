@@ -1,0 +1,794 @@
+"""Real live Gemini-powered Schreiben & Sprechen evaluation and examiner conversation."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.logging import get_logger, get_trace_id, mask_pii_text
+from app.modules.analytics_events.schemas import AIRequestLogCreate
+from app.modules.analytics_events.service import AnalyticsService
+from app.modules.practice.models import LiveAttemptResult
+
+logger = get_logger("sprachwerk.practice.live_ai")
+
+# Fast in-memory cache backed by `practice_live_results` DB table
+_live_results_cache: dict[str, dict[str, Any]] = {}
+
+LOCALE_LANGUAGE_MAP = {
+    "uz": "Uzbek (O'zbek tili, Latin script)",
+    "ru": "Russian (Русский язык)",
+    "de": "German (Deutsch)",
+}
+
+VALID_ISSUE_TYPES = {"grammar", "vocabulary", "pronunciation", "coherence"}
+VALID_CEFR_LEVELS = {"A1", "A2", "B1", "B2", "C1"}
+
+
+def _locale_label(locale: str) -> str:
+    return LOCALE_LANGUAGE_MAP.get((locale or "uz").lower()[:2], LOCALE_LANGUAGE_MAP["uz"])
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    text = raw_text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+_GUEST_ANON_UUID = uuid.UUID("00000000-0000-0000-0000-000000000000")
+_CARD_NUMBER_RE = re.compile(r"\b(?:\d{4}[\s\-]?){3}\d{4}\b")
+
+
+def strip_prompt_pii(text: str) -> str:
+    """Strip emails, phone numbers, and 16-digit card numbers before sending to external LLMs."""
+    masked = mask_pii_text(text)
+    masked = _CARD_NUMBER_RE.sub("[CARD_REDACTED]", masked)
+    return masked
+
+
+def _estimate_cost_tiyin(input_tokens: int, output_tokens: int) -> int:
+    # Gemini Flash-Lite ballpark: $0.10 / 1M input, $0.40 / 1M output; 1 USD ~= 1,280,000 tiyin
+    cost_usd = (input_tokens * 0.10 + output_tokens * 0.40) / 1_000_000.0
+    return max(1, int(round(cost_usd * 1_280_000.0)))
+
+
+async def _enforce_ai_guardrails(
+    db: AsyncSession | None,
+    *,
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+    skip_per_request_free_limit: bool = False,
+) -> None:
+    """Enforce Free-Tier Kill Switch, Freemium Daily Limit, and Daily AI Budget before calling Gemini."""
+    if db is None:
+        return
+    from app.modules.admin_cms.service import AdminCMSService
+
+    controls = await AdminCMSService(db).get_ai_controls()
+    if controls.free_tier_kill_switch and not is_premium:
+        raise AppError(
+            code="AI_FREE_TIER_PAUSED",
+            message="Bepul tarifda AI baholash vaqtincha to'xtatilgan. Premium tarifga o'ting yoki keyinroq urinib ko'ring.",
+            status_code=429,
+        )
+
+    analytics_svc = AnalyticsService(db)
+    if (
+        not skip_per_request_free_limit
+        and not is_premium
+        and controls.free_daily_limit > 0
+        and user_id is not None
+        and user_id != _GUEST_ANON_UUID
+    ):
+        user_count = await analytics_svc.get_user_today_ai_requests(user_id)
+        if user_count >= controls.free_daily_limit:
+            raise AppError(
+                code="AI_FREE_DAILY_LIMIT_REACHED",
+                message=(
+                    f"Bepul (Freemium) tarifdagi kunlik AI mashqlar limiti ({controls.free_daily_limit} ta) tugadi. "
+                    "Cheksiz mashqlar uchun Standart (39 000 so'm) yoki Premium (3 oylik) tarifga o'ting."
+                ),
+                status_code=429,
+            )
+
+    usage = await analytics_svc.get_today_ai_usage()
+    if controls.daily_budget_usd > 0 and usage["ai_cost_today_usd"] >= controls.daily_budget_usd:
+        raise AppError(
+            code="AI_DAILY_BUDGET_EXCEEDED",
+            message="Bugungi AI xizmati limiti tugadi. Iltimos, ertaga qayta urinib ko'ring.",
+            status_code=503,
+        )
+
+
+async def call_gemini_json(
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.25,
+    db: AsyncSession | None = None,
+    module_code: str = "live_ai",
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+    skip_per_request_free_limit: bool = False,
+) -> dict[str, Any]:
+    """Call Google Gemini generateContent REST API, enforce guardrails, strip PII, and log AIRequestLog."""
+    await _enforce_ai_guardrails(
+        db,
+        user_id=user_id,
+        is_premium=is_premium,
+        skip_per_request_free_limit=skip_per_request_free_limit,
+    )
+
+    settings = get_settings()
+    api_key = (settings.GEMINI_API_KEY or "").strip()
+    if not api_key or api_key == "your-gemini-api-key-here":
+        raise AppError(
+            code="GEMINI_NOT_CONFIGURED",
+            message="GEMINI_API_KEY is not configured on the server.",
+            status_code=503,
+        )
+
+    safe_user_prompt = strip_prompt_pii(user_prompt)
+    model = (settings.GEMINI_LLM_MODEL or "gemini-3.5-flash-lite").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    payload = {
+        "systemInstruction": {
+            "parts": [{"text": system_prompt}],
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": safe_user_prompt}],
+            }
+        ],
+        "generationConfig": {
+            "temperature": temperature,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    started = time.perf_counter()
+    status_label = "success"
+    input_tokens = max(1, (len(system_prompt) + len(safe_user_prompt)) // 4)
+    output_tokens = 0
+
+    try:
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    url,
+                    headers={
+                        "x-goog-api-key": api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            status_label = "error"
+            logger.error("Gemini API network error", extra={"error": str(exc)})
+            raise AppError(
+                code="AI_PROVIDER_UNAVAILABLE",
+                message="Unable to reach Gemini AI service.",
+                status_code=502,
+            ) from exc
+
+        if resp.status_code != 200:
+            status_label = "error"
+            logger.error(
+                "Gemini API returned non-200",
+                extra={"status_code": resp.status_code, "body": resp.text[:300]},
+            )
+            raise AppError(
+                code="AI_EVALUATION_FAILED",
+                message=f"Gemini AI service returned HTTP {resp.status_code}.",
+                status_code=502,
+            )
+
+        data = resp.json()
+        usage_meta = data.get("usageMetadata") or {}
+        if isinstance(usage_meta.get("promptTokenCount"), int):
+            input_tokens = usage_meta["promptTokenCount"]
+        if isinstance(usage_meta.get("candidatesTokenCount"), int):
+            output_tokens = usage_meta["candidatesTokenCount"]
+
+        try:
+            candidates = data.get("candidates") or []
+            parts = candidates[0]["content"]["parts"]
+            raw_text = "".join(p.get("text", "") for p in parts)
+            if output_tokens == 0:
+                output_tokens = max(1, len(raw_text) // 4)
+            parsed = json.loads(_strip_json_fences(raw_text))
+            if not isinstance(parsed, dict):
+                raise ValueError("Gemini response JSON root is not an object")
+            return parsed
+        except Exception as exc:
+            status_label = "error"
+            logger.error("Failed to parse Gemini JSON response", extra={"error": str(exc)})
+            raise AppError(
+                code="AI_INVALID_RESPONSE",
+                message="Gemini returned an unparseable evaluation payload.",
+                status_code=502,
+            ) from exc
+    finally:
+        if db is not None:
+            latency_ms = int(round((time.perf_counter() - started) * 1000.0))
+            cost_tiyin = _estimate_cost_tiyin(input_tokens, output_tokens)
+            try:
+                await AnalyticsService(db).log_ai_request(
+                    user_id=user_id or _GUEST_ANON_UUID,
+                    data=AIRequestLogCreate(
+                        trace_id=get_trace_id(),
+                        module_code=module_code,
+                        model_name=model,
+                        prompt_version="live-v1",
+                        latency_ms=latency_ms,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        estimated_cost_tiyin=cost_tiyin,
+                        status=status_label,
+                    ),
+                )
+            except Exception as log_exc:
+                logger.warning("Failed to persist AIRequestLog", extra={"error": str(log_exc)})
+
+
+def _normalize_band(value: Any, fallback: str = "B1") -> str:
+    s = str(value or fallback).strip().upper()
+    prefix = s[:2]
+    return prefix if prefix in VALID_CEFR_LEVELS else fallback
+
+
+def _normalize_criteria(raw_criteria: Any, fallback_level: str, default_names: list[str]) -> list[dict[str, Any]]:
+    items = raw_criteria if isinstance(raw_criteria, list) else []
+    normalized: list[dict[str, Any]] = []
+    for idx, item in enumerate(items[:6]):
+        if not isinstance(item, dict):
+            continue
+        max_score = int(item.get("maxScore") or 16)
+        score = max(0, min(max_score, int(round(float(item.get("score") or 0)))))
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"CR-0{idx + 1}"),
+                "nameDe": str(item.get("nameDe") or (default_names[idx] if idx < len(default_names) else f"Kriterium {idx + 1}")),
+                "score": score,
+                "maxScore": max_score,
+                "band": _normalize_band(item.get("band"), fallback_level),
+                "comment": str(item.get("comment") or ""),
+            }
+        )
+    return normalized
+
+
+def _normalize_evidence(raw_evidence: Any) -> list[dict[str, Any]]:
+    items = raw_evidence if isinstance(raw_evidence, list) else []
+    normalized: list[dict[str, Any]] = []
+    for idx, item in enumerate(items[:10]):
+        if not isinstance(item, dict):
+            continue
+        issue_type = str(item.get("issueType") or "grammar").lower().strip()
+        if issue_type not in VALID_ISSUE_TYPES:
+            issue_type = "grammar"
+        t_start = max(0, int(round(float(item.get("tStart") or 0))))
+        t_end = max(t_start, int(round(float(item.get("tEnd") or (t_start + 5)))))
+        quote = str(item.get("quoteDe") or "").strip()
+        if not quote:
+            continue
+        normalized.append(
+            {
+                "id": str(item.get("id") or f"EV-0{idx + 1}"),
+                "tStart": t_start,
+                "tEnd": t_end,
+                "quoteDe": quote,
+                "issueType": issue_type,
+                "correctionDe": str(item.get("correctionDe") or quote),
+                "explanation": str(item.get("explanation") or ""),
+            }
+        )
+    return normalized
+
+
+async def save_live_attempt_result(
+    db: AsyncSession,
+    *,
+    result_id: str,
+    module: str,
+    target_level: str,
+    locale: str,
+    payload: dict[str, Any],
+    user_id: uuid.UUID | None = None,
+) -> None:
+    _live_results_cache[result_id] = payload
+    record = LiveAttemptResult(
+        user_id=user_id if (user_id and user_id != _GUEST_ANON_UUID) else None,
+        result_id=result_id,
+        module=module,
+        target_level=target_level,
+        locale=locale,
+        result_json=payload,
+    )
+    db.add(record)
+    await db.flush()
+
+
+async def get_live_attempt_result(db: AsyncSession, attempt_id: str) -> dict[str, Any] | None:
+    cached = _live_results_cache.get(attempt_id)
+    if cached is not None:
+        return cached
+
+    stmt = select(LiveAttemptResult).where(
+        LiveAttemptResult.result_id == attempt_id,
+        LiveAttemptResult.deleted_at.is_(None),
+    )
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        return None
+
+    _live_results_cache[attempt_id] = row.result_json
+    return row.result_json
+
+
+def clear_live_attempt_cache() -> None:
+    _live_results_cache.clear()
+
+
+async def evaluate_schreiben_live(
+    db: AsyncSession,
+    *,
+    prompt_id: str,
+    prompt_text: str,
+    text: str,
+    level: str,
+    locale: str,
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+) -> dict[str, Any]:
+    """Evaluate German Schreiben submission via real Gemini API and persist AttemptResult."""
+    settings = get_settings()
+    target_level = _normalize_band(level, "B1")
+    lang_label = _locale_label(locale)
+    words = [w for w in text.strip().split() if w]
+    word_count = len(words)
+
+    system_prompt = (
+        "You are an expert certified CEFR German writing (Schreiben) examiner. "
+        "Grade the learner's German text strictly and fairly according to CEFR standards "
+        "(without claiming official Goethe/telc/ÖSD certification). "
+        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}. "
+        "Keep German quotes (quoteDe), corrections (correctionDe), and correctedTextDe in natural German. "
+        "Return ONLY valid JSON matching the exact schema requested."
+    )
+
+    user_prompt = f"""Evaluate this German Schreiben response for target CEFR level {target_level}.
+
+Prompt ID: {prompt_id}
+Task Prompt: {prompt_text or "(General CEFR writing task)"}
+Learner Text (word count: {word_count}):
+\"\"\"
+{text}
+\"\"\"
+
+Return a JSON object with this EXACT structure:
+{{
+  "estimatedBand": "e.g. B1.1, B1.2, A2.2, B2.1",
+  "scoreTotal": <integer 0..100>,
+  "confidenceMargin": <integer 2..8>,
+  "confidencePct": <integer 75..96>,
+  "criteria": [
+    {{
+      "id": "CR-01",
+      "nameDe": "Aufgabenerfüllung",
+      "score": <integer 0..20>,
+      "maxScore": 20,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-02",
+      "nameDe": "Kohärenz & Textaufbau",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-03",
+      "nameDe": "Wortschatz",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-04",
+      "nameDe": "Strukturen (Grammatik)",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-05",
+      "nameDe": "Orthografie & Interpunktion",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-06",
+      "nameDe": "Register & Kommunikative Gestaltung",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }}
+  ],
+  "evidence": [
+    {{
+      "id": "EV-01",
+      "tStart": 0,
+      "tEnd": 10,
+      "quoteDe": "<exact verbatim sentence or phrase from learner text>",
+      "issueType": "grammar|vocabulary|coherence",
+      "correctionDe": "<corrected natural German version>",
+      "explanation": "<clear explanation in {lang_label}>"
+    }}
+  ],
+  "correctedTextDe": "<complete improved and grammatically correct German version of the learner text>",
+  "nextSteps": [
+    "<actionable study step 1 in {lang_label}>",
+    "<actionable study step 2 in {lang_label}>",
+    "<actionable study step 3 in {lang_label}>"
+  ]
+}}"""
+
+    ai_data = await call_gemini_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.2,
+        db=db,
+        module_code="schreiben",
+        user_id=user_id,
+        is_premium=is_premium,
+    )
+
+    default_criteria_names = [
+        "Aufgabenerfüllung",
+        "Kohärenz & Textaufbau",
+        "Wortschatz",
+        "Strukturen (Grammatik)",
+        "Orthografie & Interpunktion",
+        "Register & Kommunikative Gestaltung",
+    ]
+    criteria = _normalize_criteria(ai_data.get("criteria"), target_level, default_criteria_names)
+    evidence = _normalize_evidence(ai_data.get("evidence"))
+    score_total = max(0, min(100, int(round(float(ai_data.get("scoreTotal") or 0)))))
+    corrected_de = str(ai_data.get("correctedTextDe") or text.strip())
+    next_steps = [str(s) for s in (ai_data.get("nextSteps") or []) if str(s).strip()]
+
+    result_id = f"schreiben-{uuid.uuid4().hex[:12]}"
+    created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    result: dict[str, Any] = {
+        "id": result_id,
+        "result_id": result_id,
+        "resultId": result_id,
+        "module": "schreiben",
+        "targetLevel": target_level,
+        "estimatedBand": str(ai_data.get("estimatedBand") or f"{target_level}.1"),
+        "scoreTotal": score_total,
+        "confidenceMargin": max(1, min(15, int(round(float(ai_data.get("confidenceMargin") or 4))))),
+        "confidencePct": max(50, min(99, int(round(float(ai_data.get("confidencePct") or 88))))),
+        "createdAt": created_at,
+        "durationSec": max(60, word_count * 4),
+        "wordCount": word_count,
+        "criteria": criteria,
+        "evidence": evidence,
+        "originalTextDe": text.strip(),
+        "correctedTextDe": corrected_de,
+        "correctedDe": corrected_de,
+        "nextSteps": next_steps,
+        "disclaimer_uz": settings.ASSESSMENT_DISCLAIMER_UZ,
+        "disclaimer_de": settings.ASSESSMENT_DISCLAIMER_DE,
+    }
+
+    await save_live_attempt_result(
+        db,
+        result_id=result_id,
+        module="schreiben",
+        target_level=target_level,
+        locale=locale,
+        payload=result,
+        user_id=user_id,
+    )
+    return result
+
+
+async def reply_sprechen_live(
+    *,
+    level: str,
+    mode: str,
+    phase: str,
+    history: list[dict[str, str]],
+    user_text: str,
+    locale: str,
+    db: AsyncSession | None = None,
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+) -> dict[str, Any]:
+    """Generate a live German examiner turn (and optional coaching hint in practice mode)."""
+    target_level = _normalize_band(level, "B1")
+    clean_mode = "exam" if (mode or "").lower() == "exam" else "practice"
+    lang_label = _locale_label(locale)
+
+    if clean_mode == "exam":
+        mode_instruction = (
+            "MODE = EXAM (strict formal German examiner). "
+            "Do NOT give coaching hints; set `hint` to null. "
+            "Respond concisely and naturally in German like a real CEFR oral examiner."
+        )
+    else:
+        mode_instruction = (
+            "MODE = PRACTICE (supportive German examiner & coach). "
+            "Respond naturally in German (`examiner_text_de`) to continue the conversation, "
+            f"AND provide a brief, practical `hint` in {lang_label} (1-2 sentences: either correcting a key mistake "
+            "from the learner's last turn or suggesting useful German phrases/connectors for their next turn)."
+        )
+
+    system_prompt = (
+        f"You are a German CEFR {target_level} Sprechen examiner conducting an interactive oral practice session. "
+        f"{mode_instruction} "
+        "Phases progress naturally: teil_1 -> teil_2 -> teil_3 -> closing. "
+        "Keep examiner_text_de concise (2-4 natural spoken German sentences) and end with a clear question or prompt. "
+        "Return ONLY valid JSON."
+    )
+
+    history_lines = []
+    for turn in history[-12:]:
+        role = turn.get("role", "user")
+        txt = turn.get("text", "")
+        history_lines.append(f"{role}: {txt}")
+    history_block = "\n".join(history_lines) if history_lines else "(Conversation just started)"
+
+    user_prompt = f"""Target CEFR Level: {target_level}
+Current Phase: {phase}
+Mode: {clean_mode}
+
+Conversation History:
+{history_block}
+
+Latest Learner Utterance:
+"{user_text}"
+
+Return JSON with this exact schema:
+{{
+  "examiner_text_de": "<natural German examiner response>",
+  "hint": { "null" if clean_mode == "exam" else f'"<concise helpful coaching hint in {lang_label} or null>"' },
+  "next_phase": "teil_1|teil_2|teil_3|closing"
+}}"""
+
+    ai_data = await call_gemini_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.45,
+        db=db,
+        module_code="sprechen",
+        user_id=user_id,
+        is_premium=is_premium,
+    )
+
+    examiner_text = str(ai_data.get("examiner_text_de") or "").strip()
+    if not examiner_text:
+        raise AppError(
+            code="AI_INVALID_RESPONSE",
+            message="Gemini returned an empty examiner response.",
+            status_code=502,
+        )
+
+    hint = None if clean_mode == "exam" else (str(ai_data.get("hint")).strip() if ai_data.get("hint") else None)
+    next_phase = str(ai_data.get("next_phase") or phase).strip() or phase
+
+    return {
+        "examiner_text_de": examiner_text,
+        "hint": hint,
+        "next_phase": next_phase,
+    }
+
+
+async def evaluate_sprechen_live(
+    db: AsyncSession,
+    *,
+    level: str,
+    transcript: list[dict[str, Any]],
+    locale: str,
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+) -> dict[str, Any]:
+    """Evaluate a live Sprechen transcript via real Gemini API and persist AttemptResult."""
+    settings = get_settings()
+    target_level = _normalize_band(level, "B1")
+    lang_label = _locale_label(locale)
+
+    formatted_turns = []
+    learner_texts = []
+    max_ts = 0.0
+    for turn in transcript:
+        speaker = str(turn.get("speaker") or "user").strip().lower()
+        txt = str(turn.get("text") or "").strip()
+        ts = float(turn.get("timestamp_sec") or 0.0)
+        max_ts = max(max_ts, ts)
+        if not txt:
+            continue
+        formatted_turns.append(f"[{int(ts)}s] {speaker}: {txt}")
+        if speaker in {"user", "learner", "student", "candidate"}:
+            learner_texts.append(txt)
+
+    original_text_de = " ".join(learner_texts).strip()
+    if not original_text_de:
+        # Fall back to all turns if speaker labels were non-standard
+        original_text_de = " ".join(str(t.get("text") or "").strip() for t in transcript if t.get("text")).strip()
+
+    transcript_block = "\n".join(formatted_turns)
+    duration_sec = max(15, int(round(max_ts)) + 8)
+
+    system_prompt = (
+        "You are an expert certified CEFR German speaking (Sprechen) examiner. "
+        "Grade the learner's real spoken turns strictly and fairly according to CEFR standards "
+        "(without claiming official Goethe/telc/ÖSD certification). "
+        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}. "
+        "Keep quoteDe, correctionDe, and correctedTextDe in natural German. "
+        "Use the actual timestamps from the transcript for tStart and tEnd in evidence items. "
+        "Return ONLY valid JSON."
+    )
+
+    user_prompt = f"""Evaluate this German Sprechen transcript for target CEFR level {target_level}.
+
+Transcript (with timestamps in seconds):
+{transcript_block}
+
+Return a JSON object with this EXACT structure:
+{{
+  "estimatedBand": "e.g. B1.1, B1.2, A2.2, B2.1",
+  "scoreTotal": <integer 0..100>,
+  "confidenceMargin": <integer 2..8>,
+  "confidencePct": <integer 75..96>,
+  "criteria": [
+    {{
+      "id": "CR-01",
+      "nameDe": "Aufgabenerfüllung",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-02",
+      "nameDe": "Kohärenz & Flüssigkeit",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-03",
+      "nameDe": "Wortschatz",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-04",
+      "nameDe": "Strukturen (Grammatik)",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-05",
+      "nameDe": "Aussprache & Intonation",
+      "score": <integer 0..16>,
+      "maxScore": 16,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }},
+    {{
+      "id": "CR-06",
+      "nameDe": "Interaktion",
+      "score": <integer 0..20>,
+      "maxScore": 20,
+      "band": "A1|A2|B1|B2|C1",
+      "comment": "<specific feedback in {lang_label}>"
+    }}
+  ],
+  "evidence": [
+    {{
+      "id": "EV-01",
+      "tStart": <integer seconds matching the learner turn timestamp>,
+      "tEnd": <integer seconds, tStart + 6>,
+      "quoteDe": "<exact verbatim quote from the learner's spoken turn>",
+      "issueType": "grammar|vocabulary|pronunciation|coherence",
+      "correctionDe": "<corrected natural German spoken phrasing>",
+      "explanation": "<clear explanation in {lang_label}>"
+    }}
+  ],
+  "correctedTextDe": "<complete improved German version of what the learner said>",
+  "nextSteps": [
+    "<actionable study step 1 in {lang_label}>",
+    "<actionable study step 2 in {lang_label}>",
+    "<actionable study step 3 in {lang_label}>"
+  ]
+}}"""
+
+    ai_data = await call_gemini_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.2,
+        db=db,
+        module_code="sprechen",
+        user_id=user_id,
+        is_premium=is_premium,
+    )
+
+    default_criteria_names = [
+        "Aufgabenerfüllung",
+        "Kohärenz & Flüssigkeit",
+        "Wortschatz",
+        "Strukturen (Grammatik)",
+        "Aussprache & Intonation",
+        "Interaktion",
+    ]
+    criteria = _normalize_criteria(ai_data.get("criteria"), target_level, default_criteria_names)
+    evidence = _normalize_evidence(ai_data.get("evidence"))
+    score_total = max(0, min(100, int(round(float(ai_data.get("scoreTotal") or 0)))))
+    corrected_de = str(ai_data.get("correctedTextDe") or original_text_de)
+    next_steps = [str(s) for s in (ai_data.get("nextSteps") or []) if str(s).strip()]
+
+    result_id = f"sprechen-{uuid.uuid4().hex[:12]}"
+    created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    result: dict[str, Any] = {
+        "id": result_id,
+        "result_id": result_id,
+        "resultId": result_id,
+        "module": "sprechen",
+        "targetLevel": target_level,
+        "estimatedBand": str(ai_data.get("estimatedBand") or f"{target_level}.1"),
+        "scoreTotal": score_total,
+        "confidenceMargin": max(1, min(15, int(round(float(ai_data.get("confidenceMargin") or 4))))),
+        "confidencePct": max(50, min(99, int(round(float(ai_data.get("confidencePct") or 88))))),
+        "createdAt": created_at,
+        "durationSec": duration_sec,
+        "criteria": criteria,
+        "evidence": evidence,
+        "originalTextDe": original_text_de,
+        "correctedTextDe": corrected_de,
+        "nextSteps": next_steps,
+        "disclaimer_uz": settings.ASSESSMENT_DISCLAIMER_UZ,
+        "disclaimer_de": settings.ASSESSMENT_DISCLAIMER_DE,
+    }
+
+    await save_live_attempt_result(
+        db,
+        result_id=result_id,
+        module="sprechen",
+        target_level=target_level,
+        locale=locale,
+        payload=result,
+        user_id=user_id,
+    )
+    return result

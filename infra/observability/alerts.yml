@@ -1,0 +1,203 @@
+# =============================================================================
+# Prometheus Alerting Rules — Sprachwerk SLOs & Operational Alerts (TZ 10)
+# =============================================================================
+groups:
+  # ---------------------------------------------------------------------------
+  # 1. Core API Availability (99.9% SLO) & Latency (p95 <= 300ms)
+  # ---------------------------------------------------------------------------
+  - name: core_api_slo
+    interval: 30s
+    rules:
+      - alert: CoreAPIErrorBudgetBurnFast
+        expr: |
+          (
+            sum(rate(http_requests_total{service="core-api",status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="core-api"}[5m])), 1)
+          ) > (14.4 * 0.001)
+          and
+          (
+            sum(rate(http_requests_total{service="core-api",status=~"5.."}[1h]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="core-api"}[1h])), 1)
+          ) > (14.4 * 0.001)
+        for: 2m
+        labels:
+          severity: critical
+          slo: core-api-availability
+          runbook: infra/observability/runbooks/INCIDENT_RUNBOOK.md
+        annotations:
+          summary: "Core API fast error budget burn (99.9% SLO at risk)"
+          description: "5xx error rate exceeds 14.4x burn rate (>1.44%) over 5m and 1h windows."
+
+      - alert: CoreAPIErrorBudgetBurnSlow
+        expr: |
+          (
+            sum(rate(http_requests_total{service="core-api",status=~"5.."}[30m]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="core-api"}[30m])), 1)
+          ) > (6 * 0.001)
+          and
+          (
+            sum(rate(http_requests_total{service="core-api",status=~"5.."}[6h]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="core-api"}[6h])), 1)
+          ) > (6 * 0.001)
+        for: 15m
+        labels:
+          severity: warning
+          slo: core-api-availability
+        annotations:
+          summary: "Core API slow error budget burn"
+          description: "5xx error rate exceeds 6x burn rate (>0.6%) over 30m and 6h windows."
+
+      - alert: CoreAPILatencyP95Breach
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_request_duration_seconds_bucket{service="core-api"}[5m])) by (le)
+          ) > 0.300
+        for: 5m
+        labels:
+          severity: warning
+          slo: core-api-latency
+        annotations:
+          summary: "Core API p95 latency > 300ms"
+          description: "Current p95 latency is {{ $value | humanizeDuration }} (SLO target <= 300ms)."
+
+  # ---------------------------------------------------------------------------
+  # 2. Voice Gateway Turn Latency (p95 <= 2.5s) & Concurrency Saturation
+  # ---------------------------------------------------------------------------
+  - name: voice_gateway_slo
+    interval: 15s
+    rules:
+      - alert: VoiceTurnLatencyP95Breach
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(voice_turn_latency_seconds_bucket{service="voice-gateway"}[5m])) by (le)
+          ) > 2.5
+        for: 3m
+        labels:
+          severity: critical
+          slo: voice-turn-latency
+          runbook: infra/observability/runbooks/INCIDENT_RUNBOOK.md#1-ai-provider-outage--failover
+        annotations:
+          summary: "Voice turn latency p95 > 2.5s SLO"
+          description: "End-to-end voice turn latency p95 is {{ $value | humanizeDuration }} (target <= 2.5s)."
+
+      - alert: VoiceSessionsNearCapacity
+        expr: |
+          sum(voice_active_websocket_sessions{service="voice-gateway"}) /
+          clamp_min(sum(voice_max_concurrent_sessions{service="voice-gateway"}), 1) > 0.85
+        for: 2m
+        labels:
+          severity: warning
+          component: voice-gateway
+        annotations:
+          summary: "Voice Gateway concurrent sessions > 85% capacity"
+          description: "Active sessions approaching admission control limit; verify HPA scaling."
+
+  # ---------------------------------------------------------------------------
+  # 3. Celery Assessment Priority Queue Backlog
+  # ---------------------------------------------------------------------------
+  - name: celery_queues
+    interval: 30s
+    rules:
+      - alert: CeleryHighPriorityQueueBacklog
+        expr: celery_queue_length{queue="high"} > 20
+        for: 3m
+        labels:
+          severity: critical
+          component: celery-worker
+          runbook: infra/observability/runbooks/INCIDENT_RUNBOOK.md#2-celery-queue-backlog--backpressure
+        annotations:
+          summary: "High-priority (paid/exam) Celery queue backlog > 20"
+          description: "Queue 'high' has {{ $value }} pending assessment jobs."
+
+      - alert: CeleryDefaultQueueBacklog
+        expr: celery_queue_length{queue="default"} > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: celery-worker
+        annotations:
+          summary: "Default Celery queue backlog > 100"
+          description: "Queue 'default' has {{ $value }} pending jobs."
+
+      - alert: AssessmentLowConfidenceSpike
+        expr: |
+          (
+            sum(rate(assessment_completed_total{low_confidence="true"}[15m]))
+            /
+            clamp_min(sum(rate(assessment_completed_total[15m])), 1)
+          ) > 0.15
+        for: 10m
+        labels:
+          severity: warning
+          component: assessment
+        annotations:
+          summary: "Assessment low_confidence rate > 15%"
+          description: "{{ $value | humanizePercentage }} of recent assessments flagged low_confidence (3x grader disagreement or audio quality issue)."
+
+  # ---------------------------------------------------------------------------
+  # 4. AI Gateway Provider Health & Daily Cost Spikes
+  # ---------------------------------------------------------------------------
+  - name: ai_gateway_health_and_cost
+    interval: 30s
+    rules:
+      - alert: AIProviderHighErrorRate
+        expr: |
+          (
+            sum by (provider) (rate(ai_provider_requests_total{status="error"}[5m]))
+            /
+            clamp_min(sum by (provider) (rate(ai_provider_requests_total[5m])), 1)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          component: ai-gateway
+          runbook: infra/observability/runbooks/INCIDENT_RUNBOOK.md#1-ai-provider-outage--failover
+        annotations:
+          summary: "AI provider {{ $labels.provider }} error rate > 5%"
+          description: "Provider {{ $labels.provider }} failing {{ $value | humanizePercentage }} of requests; verify circuit breaker failover."
+
+      - alert: AIDailyCostSpike
+        expr: |
+          sum(increase(ai_cost_usd_total[24h])) > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: ai-gateway
+        annotations:
+          summary: "Daily AI spend exceeded $80 (80% of $100 default daily budget)"
+          description: "24h AI spend is ${{ $value | printf \"%.2f\" }}. Inspect token usage and session budget caps."
+
+      - alert: AIHourlyCostAnomaly
+        expr: |
+          sum(increase(ai_cost_usd_total[1h])) > 15
+        for: 5m
+        labels:
+          severity: critical
+          component: ai-gateway
+        annotations:
+          summary: "Hourly AI cost spike > $15/hr"
+          description: "AI spend in the last hour is ${{ $value | printf \"%.2f\" }}. Possible abuse or retry loop."
+
+  # ---------------------------------------------------------------------------
+  # 5. Payments (Payme, Click, Uzum) Webhook Failures
+  # ---------------------------------------------------------------------------
+  - name: payment_webhooks
+    interval: 30s
+    rules:
+      - alert: PaymentWebhookFailureRate
+        expr: |
+          sum by (provider) (increase(payment_webhook_requests_total{status=~"error|invalid_signature|5.."}[10m])) >= 3
+        for: 2m
+        labels:
+          severity: critical
+          component: billing
+          runbook: infra/observability/runbooks/INCIDENT_RUNBOOK.md#4-payment-webhook-failures-payme--click--uzum
+        annotations:
+          summary: "Payment webhook failures detected for {{ $labels.provider }}"
+          description: "{{ $value }} failed webhooks from {{ $labels.provider }} in the last 10 minutes."

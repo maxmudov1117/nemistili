@@ -1,0 +1,68 @@
+{
+  "rubric_version": "b1_schreiben_v1",
+  "target_cefr": "B1",
+  "skill": "schreiben",
+  "disclaimer": "Taxminiy baho, rasmiy natija emas",
+  "criteria": [
+    {
+      "id": "task_completion",
+      "label": "Aufgabenerfüllung",
+      "weight": 0.30,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Geht nur auf einzelne Inhaltspunkte ein; Text zu kurz.",
+        "B1": "Bearbeitet alle Inhaltspunkte nachvollziehbar mit passendem Register (formell/informell).",
+        "B2": "Bearbeitet alle Inhaltspunkte ausführlich, adressatengerecht und überzeugend.",
+        "C1": "Vollständige, stilistisch souveräne Aufgabenerfüllung."
+      }
+    },
+    {
+      "id": "coherence",
+      "label": "Kohärenz und Textaufbau",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Einfache Aneinanderreihung ohne klare Absätze.",
+        "B1": "Klare Gliederung (Anrede, Hauptteil, Schluss) und einfache Verknüpfungen.",
+        "B2": "Flüssiger Textaufbau mit vielfältigen Konnektoren und logischer Absatzstruktur.",
+        "C1": "Präzise, kohärente Textarchitektur."
+      }
+    },
+    {
+      "id": "lexical_range",
+      "label": "Wortschatz",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Sehr einfacher Basiswortschatz.",
+        "B1": "Angemessener Alltagswortschatz; einzelne Wortwahlfehler stören nicht.",
+        "B2": "Differenzierter Wortschatz mit passenden Kollokationen.",
+        "C1": "Präzise und nuancierte Ausdrucksweise."
+      }
+    },
+    {
+      "id": "grammatical_accuracy",
+      "label": "Grammatische Korrektheit",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Systematische Fehler bei Verbkonjugation, Kasus und Satzbau.",
+        "B1": "Solide Beherrschung einfacher Sätze und gängiger Nebensätze; gelegentliche Kasus-/Genusfehler.",
+        "B2": "Sichere Verwendung komplexer Satzstrukturen mit wenigen Fehlern.",
+        "C1": "Weitgehend fehlerfreie Grammatik."
+      }
+    },
+    {
+      "id": "orthography_mechanics",
+      "label": "Rechtschreibung und Zeichensetzung",
+      "weight": 0.10,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Häufige Fehler bei Groß-/Kleinschreibung und Umlauten.",
+        "B1": "Überwiegend lesbare Rechtschreibung und Zeichensetzung trotz einzelner Fehler.",
+        "B2": "Weitgehend sichere Orthografie und Kommasetzung.",
+        "C1": "Nahezu fehlerfreie Rechtschreibung und Interpunktion."
+      }
+    }
+  ]
+}

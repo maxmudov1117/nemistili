@@ -1,0 +1,21 @@
+{
+  "name": "Sprachwerk — Nemis tili imtihoniga tayyorgarlik",
+  "short_name": "Sprachwerk",
+  "description": "Goethe va telc A1–C1 formati bo'yicha AI-asosli Sprechen, Schreiben, Lesen va Hören tayyorgarlik platformasi.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAFAF8",
+  "theme_color": "#111111",
+  "lang": "uz",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

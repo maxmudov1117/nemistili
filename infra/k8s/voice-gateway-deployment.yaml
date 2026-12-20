@@ -1,0 +1,182 @@
+# =============================================================================
+# Voice Gateway — Stateless WebSocket Deployment, Service, HPA, PDB
+# Target: 300 peak concurrent voice sessions -> 1,000 headroom
+# SLO: End-to-end turn latency p95 <= 2.5s | 30s Redis resume window
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-gateway
+  namespace: sprachwerk
+  labels:
+    app: voice-gateway
+    tier: realtime
+    part-of: sprachwerk
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: voice-gateway
+  template:
+    metadata:
+      labels:
+        app: voice-gateway
+        tier: realtime
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8001"
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "sprachwerk-voice-gateway"
+        vault.hashicorp.com/agent-inject-secret-voice.env: "secret/data/sprachwerk/prod/voice-gateway"
+    spec:
+      serviceAccountName: sprachwerk-voice-gateway
+      automountServiceAccountToken: false
+      nodeSelector:
+        workload: voice-low-latency
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Allow active exam turns to flush state to Redis before pod termination
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: voice-gateway
+          image: ghcr.io/sprachwerk/voice-gateway:latest
+          imagePullPolicy: Always
+          ports:
+            - name: ws
+              containerPort: 8001
+              protocol: TCP
+          env:
+            - name: APP_ENV
+              value: "production"
+            - name: OTEL_SERVICE_NAME
+              value: "sprachwerk-voice-gateway"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: VOICE_MAX_CONCURRENT_SESSIONS
+              value: "60"
+            - name: VOICE_RESUME_WINDOW_SECONDS
+              value: "30"
+            - name: VOICE_TURN_LATENCY_SLO_MS
+              value: "2500"
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: REDIS_URL
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sprachwerk-vault-secrets
+                  key: GEMINI_API_KEY
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 15"]
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: ws
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: ws
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: voice-gateway
+  namespace: sprachwerk
+  labels:
+    app: voice-gateway
+spec:
+  type: ClusterIP
+  ports:
+    - name: ws
+      port: 8001
+      targetPort: ws
+  selector:
+    app: voice-gateway
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: voice-gateway-hpa
+  namespace: sprachwerk
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: voice-gateway
+  minReplicas: 4
+  maxReplicas: 25 # 25 pods * 40 target active WS sessions = 1,000 concurrent sessions headroom
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 15
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    - type: Pods
+      pods:
+        metric:
+          name: voice_active_websocket_sessions
+        target:
+          type: AverageValue
+          averageValue: "40"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: voice-gateway-pdb
+  namespace: sprachwerk
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: voice-gateway

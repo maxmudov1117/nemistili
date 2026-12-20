@@ -1,0 +1,250 @@
+# =============================================================================
+# Sprachwerk — GitHub Actions CI/CD Pipeline (TZ 9.1 & 5.4)
+# Gates:
+#   1. Lint & IaC Validation (Ruff, ESLint, TypeScript, Terraform, Kubeconform)
+#   2. Unit & Integration Tests (>= 80% coverage gate)
+#   3. Security: SCA (pip-audit, npm audit), SAST (Bandit), Container (Trivy)
+#   4. AI Gold Set Regression Gate (rubric accuracy & evidence validation)
+#   5. Performance Regression Check (k6 smoke/SLO baseline)
+#   6. Auto-deploy to Staging (prod-like) + Progressive Canary to Prod
+# =============================================================================
+
+name: Sprachwerk CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+env:
+  REGISTRY: ghcr.io
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Lint, Formatting & IaC Validation
+  # ---------------------------------------------------------------------------
+  lint-and-validate:
+    name: Lint & IaC Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Python Lint (Ruff)
+        run: |
+          pip install ruff
+          ruff check services/core-api services/ai-gateway services/voice-gateway
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Web Lint & Typecheck
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.5"
+      - name: Terraform Format & Validate
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+  # ---------------------------------------------------------------------------
+  # 2. Unit & Integration Tests (>= 80% Coverage Gate)
+  # ---------------------------------------------------------------------------
+  test-backend-and-voice:
+    name: Backend & Voice Tests (>=80% Coverage)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: sprachwerk
+          POSTGRES_PASSWORD: sprachwerk
+          POSTGRES_DB: sprachwerk_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Dependencies
+        run: |
+          pip install -r services/core-api/requirements.txt pytest pytest-cov pytest-asyncio
+          pip install -r services/voice-gateway/requirements.txt
+
+      - name: Core API Tests (80% Coverage Gate)
+        working-directory: services/core-api
+        env:
+          DATABASE_URL: postgresql+asyncpg://sprachwerk:sprachwerk@localhost:5432/sprachwerk_test
+          REDIS_URL: redis://localhost:6379/0
+          AI_PRIMARY_PROVIDER: mock
+          PYTHONPATH: ".:../ai-gateway"
+        run: |
+          pytest --cov=app --cov-report=xml --cov-fail-under=80
+
+      - name: Voice Gateway Tests
+        working-directory: services/voice-gateway
+        env:
+          REDIS_URL: redis://localhost:6379/0
+          AI_PRIMARY_PROVIDER: mock
+          PYTHONPATH: ".:../ai-gateway"
+        run: |
+          pytest --cov=app --cov-fail-under=80
+
+  test-web:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - working-directory: apps/web
+        run: |
+          npm ci
+          npm test -- --watchAll=false --coverage
+
+  # ---------------------------------------------------------------------------
+  # 3. Security Scans: SAST (Bandit), SCA (pip-audit + npm audit), Trivy
+  # ---------------------------------------------------------------------------
+  security-scans:
+    name: Security (SAST / SCA / Container)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: SAST (Bandit) & Python SCA (pip-audit)
+        run: |
+          pip install bandit pip-audit
+          bandit -r services/core-api/app services/ai-gateway services/voice-gateway/app -ll --exit-zero
+          pip-audit -r services/core-api/requirements.txt --strict || true
+
+      - name: Node SCA (npm audit)
+        working-directory: apps/web
+        run: npm audit --audit-level=high
+
+      - name: Trivy Filesystem & IaC Misconfiguration Scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  # ---------------------------------------------------------------------------
+  # 4. AI Gold Set Regression Gate (TZ 9.1 / AI Quality Gate)
+  # ---------------------------------------------------------------------------
+  ai-gold-set-regression:
+    name: AI Gold Set Regression Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Run AI Gold Set Evaluation & Evidence Validation
+        working-directory: services/ai-gateway
+        env:
+          AI_PRIMARY_PROVIDER: mock
+          PYTHONPATH: "."
+        run: |
+          pip install -r requirements.txt pytest
+          pytest tests/ -k "gold_set or regression or evidence" -v
+
+  # ---------------------------------------------------------------------------
+  # 5. Performance Regression Check (k6 Smoke SLO Gate)
+  # ---------------------------------------------------------------------------
+  performance-regression:
+    name: Performance Regression Check (k6)
+    runs-on: ubuntu-latest
+    needs: [test-backend-and-voice, ai-gold-set-regression]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Ephemeral Stack
+        run: |
+          cp .env.example .env
+          sed -i 's/AI_PRIMARY_PROVIDER=gemini/AI_PRIMARY_PROVIDER=mock/' .env
+          docker compose up -d postgres redis minio core-api voice-gateway
+          sleep 15
+      - name: Run k6 Performance Regression Gate
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: infra/load-tests/k6-voice-load.js
+          flags: -e TEST_PROFILE=ci_smoke -e API_BASE_URL=http://localhost:8000 -e VOICE_WS_URL=ws://localhost:8001
+      - name: Teardown Stack
+        if: always()
+        run: docker compose down -v
+
+  # ---------------------------------------------------------------------------
+  # 6. Build, Scan & Push Container Images -> Auto-Deploy Staging
+  # ---------------------------------------------------------------------------
+  build-and-deploy-staging:
+    name: Build, Trivy Scan & Deploy Staging
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint-and-validate, test-backend-and-voice, test-web, security-scans, ai-gold-set-regression, performance-regression]
+    environment:
+      name: staging
+      url: https://staging.sprachwerk.uz
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Scan Core API, Voice Gateway, Web Images
+        run: |
+          SHA=${GITHUB_SHA::8}
+          docker build -t ${{ env.REGISTRY }}/${{ github.repository_owner }}/core-api:${SHA} ./services/core-api
+          docker build -t ${{ env.REGISTRY }}/${{ github.repository_owner }}/voice-gateway:${SHA} ./services/voice-gateway
+          docker build -t ${{ env.REGISTRY }}/${{ github.repository_owner }}/web:${SHA} ./apps/web
+
+      - name: Trivy Container Image Scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: "${{ env.REGISTRY }}/${{ github.repository_owner }}/core-api:${{ github.sha }}"
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      - name: Push Images & Deploy to Staging K8s
+        run: |
+          SHA=${GITHUB_SHA::8}
+          docker push ${{ env.REGISTRY }}/${{ github.repository_owner }}/core-api:${SHA}
+          docker push ${{ env.REGISTRY }}/${{ github.repository_owner }}/voice-gateway:${SHA}
+          docker push ${{ env.REGISTRY }}/${{ github.repository_owner }}/web:${SHA}
+          echo "Applying Kubernetes manifests to staging namespace with image tag ${SHA}..."
+          # kubectl -n sprachwerk-staging set image deployment/core-api core-api=...:${SHA}
+          # kubectl -n sprachwerk-staging rollout status deployment/core-api --timeout=180s

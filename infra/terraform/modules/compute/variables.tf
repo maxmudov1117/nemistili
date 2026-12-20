@@ -1,0 +1,12 @@
+variable "name_prefix" { type = string }
+variable "environment" { type = string }
+variable "compute_region" { type = string }
+variable "kubernetes_version" { type = string }
+variable "api_node_min" { type = number }
+variable "api_node_max" { type = number }
+variable "voice_node_min" { type = number }
+variable "voice_node_max" { type = number }
+variable "vault_mount_path" { type = string }
+variable "db_pgbouncer_endpoint" { type = string }
+variable "audio_bucket_name" { type = string }
+variable "tags" { type = map(string) }

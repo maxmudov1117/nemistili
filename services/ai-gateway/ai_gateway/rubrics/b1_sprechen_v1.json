@@ -1,0 +1,81 @@
+{
+  "rubric_version": "b1_sprechen_v1",
+  "target_cefr": "B1",
+  "skill": "sprechen",
+  "disclaimer": "Taxminiy baho, rasmiy natija emas",
+  "criteria": [
+    {
+      "id": "task_completion",
+      "label": "Aufgabenerfüllung",
+      "weight": 0.25,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Behandelt nur Teile der Aufgabe; Leitpunkte bleiben sehr knapp.",
+        "B1": "Behandelt alle Leitpunkte verständlich mit eigenen einfachen Beispielen.",
+        "B2": "Behandelt alle Leitpunkte differenziert und begründet Standpunkte klar.",
+        "C1": "Entwickelt das Thema umfassend, strukturiert und nuanciert."
+      }
+    },
+    {
+      "id": "coherence",
+      "label": "Kohärenz und Struktur",
+      "weight": 0.15,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Verbindet Sätze meist nur mit 'und', 'aber', 'dann'.",
+        "B1": "Verknüpft Aussagen linear mit gängigen Konnektoren ('weil', 'deshalb', 'obwohl').",
+        "B2": "Gliedert Beiträge logisch mit flüssigen Übergängen.",
+        "C1": "Setzt kohäsive Mittel präzise und flexibel ein."
+      }
+    },
+    {
+      "id": "lexical_range",
+      "label": "Wortschatz",
+      "weight": 0.15,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Alltagswortschatz begrenzt; häufige Wortwiederholungen.",
+        "B1": "Ausreichender Wortschatz für Alltagsthemen; gelegentliche Umschreibungen.",
+        "B2": "Breiter, themenangemessener Wortschatz mit guter Präzision.",
+        "C1": "Sehr differenzierter Wortschatz inklusive idiomatischer Wendungen."
+      }
+    },
+    {
+      "id": "grammatical_accuracy",
+      "label": "Grammatische Korrektheit",
+      "weight": 0.20,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Häufige Grundfehler bei Wortstellung, Perfekt und Kasus, Verständnis teils gestört.",
+        "B1": "Einfache Strukturen überwiegend korrekt; Fehler in Nebensätzen oder Kasus stören Verständnis kaum.",
+        "B2": "Gute Beherrschung auch komplexerer Strukturen; nur vereinzelte Fehler.",
+        "C1": "Konstant hohe grammatische Korrektheit."
+      }
+    },
+    {
+      "id": "pronunciation_fluency",
+      "label": "Aussprache und Flüssigkeit",
+      "weight": 0.15,
+      "requires_evidence": true,
+      "acoustic_provider_required": true,
+      "descriptors": {
+        "A2": "Deutlicher Akzent und längere Pausen erschweren stellenweise das Verständnis.",
+        "B1": "Insgesamt gut verständlich trotz erkennbarem L1-Akzent; gelegentliche Zögerungen.",
+        "B2": "Klare, flüssige Sprechweise mit natürlicher Intonation.",
+        "C1": "Sehr flüssig und klar akzentuiert."
+      }
+    },
+    {
+      "id": "interaction",
+      "label": "Interaktion",
+      "weight": 0.10,
+      "requires_evidence": true,
+      "descriptors": {
+        "A2": "Reagiert nur auf direkte, einfache Fragen mit Rückfragen.",
+        "B1": "Kann auf Rückfragen reagieren, nachfragen und einfache Vorschläge aushandeln.",
+        "B2": "Führt das Gespräch aktiv, reagiert spontan und angemessen.",
+        "C1": "Interagiert mühelos und flexibel auf hohem Niveau."
+      }
+    }
+  ]
+}

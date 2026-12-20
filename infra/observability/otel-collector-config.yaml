@@ -1,0 +1,91 @@
+# =============================================================================
+# OpenTelemetry Collector Configuration — Sprachwerk
+# End-to-end trace_id propagation across:
+#   Core API -> Voice Gateway -> STT / LLM / TTS spans -> Assessment Workers
+# Includes PII redaction before export.
+# =============================================================================
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  batch:
+    send_batch_size: 1024
+    timeout: 5s
+
+  # Mask PII (emails, phone numbers, JWT/Bearer tokens, Uzbek phone prefixes)
+  redaction:
+    allow_all_keys: true
+    blocked_values:
+      - "(?i)bearer\\s+[a-z0-9\\-._~+/]+=*"
+      - "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b"
+      - "\\+?998[\\s-]?\\d{2}[\\s-]?\\d{3}[\\s-]?\\d{2}[\\s-]?\\d{2}"
+      - "(?i)(api[_-]?key|secret|password|token)=[^&\\s]+"
+
+  attributes/redact_sensitive_keys:
+    actions:
+      - key: user.email
+        action: hash
+      - key: user.phone
+        action: hash
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.cookie
+        action: delete
+      - key: db.statement.parameters
+        action: delete
+
+  resource:
+    attributes:
+      - key: deployment.environment
+        from_attribute: env
+        action: upsert
+      - key: service.namespace
+        value: sprachwerk
+        action: upsert
+
+exporters:
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: sprachwerk_otel
+    send_timestamps: true
+    metric_expiration: 5m
+
+  debug:
+    verbosity: basic
+    sampling_initial: 5
+    sampling_thereafter: 200
+
+  # Production: enable OTLP export to Tempo / Jaeger / Langfuse OTLP endpoint
+  # otlp/tempo:
+  #   endpoint: "tempo.observability.svc.cluster.local:4317"
+  #   tls:
+  #     insecure: false
+
+service:
+  telemetry:
+    logs:
+      level: info
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact_sensitive_keys, redaction, resource, batch]
+      exporters: [debug]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/redact_sensitive_keys, resource, batch]
+      exporters: [debug]

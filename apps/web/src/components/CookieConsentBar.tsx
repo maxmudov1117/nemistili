@@ -1,0 +1,85 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useI18n } from '@/lib/i18n/context';
+import type { Locale } from '@/lib/i18n/types';
+import { getCookieConsent, setCookieConsent, trackEvent } from '@/lib/analytics';
+
+interface CookieCopy {
+  kicker: string;
+  text: string;
+  accept: string;
+  decline: string;
+}
+
+const COPY: Record<Locale, CookieCopy> = {
+  'uz-Latn': {
+    kicker: 'COOKIE VA ANALITIKA',
+    text: 'Platforma sifatini yaxshilash uchun anonim tashrif statistikasidan foydalanamiz. Rozilik bermasangiz ham barcha testlar ishlaydi.',
+    accept: 'Qabul qilish',
+    decline: 'Faqat zaruriy',
+  },
+  ru: {
+    kicker: 'COOKIE И АНАЛИТИКА',
+    text: 'Мы используем анонимную аналитику для улучшения платформы. Все тесты работают и без согласия на аналитику.',
+    accept: 'Принять',
+    decline: 'Только необходимые',
+  },
+  de: {
+    kicker: 'COOKIES & ANALYSE',
+    text: 'Wir nutzen anonyme Nutzungsdaten zur Verbesserung der Plattform. Alle Übungen funktionieren auch ohne Analyse-Cookies.',
+    accept: 'Akzeptieren',
+    decline: 'Nur notwendige',
+  },
+};
+
+export function CookieConsentBar() {
+  const { locale } = useI18n();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const existing = getCookieConsent();
+    if (existing === null) {
+      setVisible(true);
+    }
+  }, []);
+
+  if (!visible) return null;
+
+  const copy = COPY[locale];
+
+  const handleChoice = (status: 'accepted' | 'declined') => {
+    setCookieConsent(status);
+    setVisible(false);
+    if (status === 'accepted') {
+      trackEvent('page_view', { trigger: 'consent_accepted' });
+    }
+  };
+
+  return (
+    <aside className="cookie-bar" role="region" aria-label={copy.kicker}>
+      <div className="stack-xs">
+        <span className="kicker">{copy.kicker}</span>
+        <p className="xs muted" style={{ lineHeight: 1.5 }}>
+          {copy.text}
+        </p>
+      </div>
+      <div className="row-wrap" style={{ gap: '0.5rem' }}>
+        <button
+          type="button"
+          className="btn btn-dark btn-sm"
+          onClick={() => handleChoice('accepted')}
+        >
+          {copy.accept}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => handleChoice('declined')}
+        >
+          {copy.decline}
+        </button>
+      </div>
+    </aside>
+  );
+}

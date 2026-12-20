@@ -1,0 +1,101 @@
+# =============================================================================
+# Progressive Canary Rollout + Automated SLO Analysis & Rollback (TZ 5.4)
+# Uses Argo Rollouts + Prometheus AnalysisTemplate
+# =============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: sprachwerk-slo-gate
+  namespace: sprachwerk
+spec:
+  args:
+    - name: service-name
+  metrics:
+    - name: error-rate
+      interval: 1m
+      count: 3
+      successCondition: result[0] <= 0.005
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://prometheus.observability.svc.cluster.local:9090
+          query: |
+            sum(rate(http_requests_total{service="{{args.service-name}}",status=~"5.."}[2m]))
+            /
+            clamp_min(sum(rate(http_requests_total{service="{{args.service-name}}"}[2m])), 1)
+    - name: p95-latency-seconds
+      interval: 1m
+      count: 3
+      successCondition: result[0] <= 0.300
+      failureLimit: 1
+      provider:
+        prometheus:
+          address: http://prometheus.observability.svc.cluster.local:9090
+          query: |
+            histogram_quantile(
+              0.95,
+              sum(rate(http_request_duration_seconds_bucket{service="{{args.service-name}}"}[2m])) by (le)
+            )
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: core-api-rollout
+  namespace: sprachwerk
+  labels:
+    app: core-api
+spec:
+  replicas: 6
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: core-api
+  template:
+    metadata:
+      labels:
+        app: core-api
+    spec:
+      serviceAccountName: sprachwerk-core-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: core-api
+          image: ghcr.io/sprachwerk/core-api:latest
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+  strategy:
+    canary:
+      canaryService: core-api-canary
+      stableService: core-api
+      trafficRouting:
+        nginx:
+          stableIngress: sprachwerk-api-ingress
+      steps:
+        - setWeight: 10
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: sprachwerk-slo-gate
+            args:
+              - name: service-name
+                value: core-api
+        - setWeight: 25
+        - pause: { duration: 5m }
+        - setWeight: 50
+        - pause: { duration: 5m }
+        - analysis:
+            templates:
+              - templateName: sprachwerk-slo-gate
+            args:
+              - name: service-name
+                value: core-api
+        - setWeight: 100
+      # Automatic rapid rollback on analysis failure
+      abortScaleDownDelaySeconds: 30

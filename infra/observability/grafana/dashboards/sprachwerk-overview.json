@@ -1,0 +1,309 @@
+{
+  "uid": "sprachwerk-overview",
+  "title": "Sprachwerk — Platform Overview (API, Voice, AI, Assessment, Business)",
+  "tags": ["sprachwerk", "slo", "ai", "voice", "assessment"],
+  "timezone": "Asia/Tashkent",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Core API (SLO: 99.9% Availability, p95 <= 300ms)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Core API Request Rate (RPS)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 1 },
+      "targets": [
+        {
+          "expr": "sum(rate(http_requests_total{service=\"core-api\"}[1m]))",
+          "legendFormat": "Total RPS"
+        },
+        {
+          "expr": "sum(rate(http_requests_total{service=\"core-api\",status=~\"5..\"}[1m]))",
+          "legendFormat": "5xx Errors/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Core API Latency (p50 / p95 / p99 vs 300ms SLO)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 1 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{service=\"core-api\"}[5m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service=\"core-api\"}[5m])) by (le))",
+          "legendFormat": "p95 (SLO <= 0.3s)"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service=\"core-api\"}[5m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.3 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Core API Availability (24h)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 1 },
+      "targets": [
+        {
+          "expr": "100 * (1 - (sum(increase(http_requests_total{service=\"core-api\",status=~\"5..\"}[24h])) / clamp_min(sum(increase(http_requests_total{service=\"core-api\"}[24h])), 1)))",
+          "legendFormat": "Availability %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 99.5 },
+              { "color": "green", "value": 99.9 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Voice Gateway (SLO: Turn Latency p95 <= 2.5s, 300 Peak -> 1,000 Headroom)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 8 },
+      "collapsed": false
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Active WebSocket Voice Sessions",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 9 },
+      "targets": [
+        {
+          "expr": "sum(voice_active_websocket_sessions{service=\"voice-gateway\"})",
+          "legendFormat": "Active WS Sessions"
+        },
+        {
+          "expr": "sum(rate(voice_reconnect_total{service=\"voice-gateway\"}[5m]))",
+          "legendFormat": "30s Resume Reconnects/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Voice End-to-End Turn Latency (p50 / p95 vs 2.5s SLO)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 9 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(voice_turn_latency_seconds_bucket{service=\"voice-gateway\"}[5m])) by (le))",
+          "legendFormat": "Turn p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(voice_turn_latency_seconds_bucket{service=\"voice-gateway\"}[5m])) by (le))",
+          "legendFormat": "Turn p95 (SLO <= 2.5s)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 2.5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Voice Admission Control & Failovers",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 9 },
+      "targets": [
+        {
+          "expr": "sum(rate(voice_admission_rejected_total[5m]))",
+          "legendFormat": "Admission Rejected/s"
+        },
+        {
+          "expr": "sum(rate(ai_provider_failover_total[5m]))",
+          "legendFormat": "Provider Failovers/s"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "AI Gateway (Errors, Cost USD, Token Usage, STT/LLM/TTS)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 16 },
+      "collapsed": false
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "AI Cost Burn (24h Rolling USD)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 17 },
+      "targets": [
+        {
+          "expr": "sum by (provider) (increase(ai_cost_usd_total[24h]))",
+          "legendFormat": "{{provider}} 24h USD"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "AI Token Throughput (Input / Output)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 17 },
+      "targets": [
+        {
+          "expr": "sum by (direction) (rate(ai_tokens_total[5m]))",
+          "legendFormat": "{{direction}} tokens/s"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "AI Provider Error Rate by Stage (STT / LLM / TTS)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 17 },
+      "targets": [
+        {
+          "expr": "sum by (provider, stage) (rate(ai_provider_requests_total{status=\"error\"}[5m])) / clamp_min(sum by (provider, stage) (rate(ai_provider_requests_total[5m])), 1)",
+          "legendFormat": "{{provider}} {{stage}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit" } }
+    },
+    {
+      "id": 30,
+      "type": "row",
+      "title": "Assessment Workers & Priority Queues (high > default > low)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
+      "collapsed": false
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Celery Queue Depth by Priority",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 25 },
+      "targets": [
+        {
+          "expr": "celery_queue_length{queue=~\"high|default|low\"}",
+          "legendFormat": "queue={{queue}}"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "3x Rubric Assessment Processing Latency (p95)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 25 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(assessment_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "Assessment p95"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 33,
+      "type": "stat",
+      "title": "Assessment low_confidence Ratio (1h)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 25 },
+      "targets": [
+        {
+          "expr": "100 * (sum(increase(assessment_completed_total{low_confidence=\"true\"}[1h])) / clamp_min(sum(increase(assessment_completed_total[1h])), 1))",
+          "legendFormat": "low_confidence %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 10 },
+              { "color": "red", "value": 15 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "Business & Uzbekistan Payments (Payme, Click, Uzum)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 32 },
+      "collapsed": false
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Payment Webhook Outcomes by Provider",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 33 },
+      "targets": [
+        {
+          "expr": "sum by (provider, status) (increase(payment_webhook_requests_total[15m]))",
+          "legendFormat": "{{provider}} ({{status}})"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "Completed Exams & Practice Sessions (15m)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 33 },
+      "targets": [
+        {
+          "expr": "sum by (mode) (increase(exam_sessions_completed_total[15m]))",
+          "legendFormat": "{{mode}}"
+        }
+      ]
+    }
+  ]
+}
