@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import get_settings
 
@@ -14,6 +15,7 @@ celery_app = Celery(
     backend=settings.CELERY_RESULT_BACKEND,
     include=[
         "app.modules.assessment.tasks",
+        "app.modules.notifications.tasks",
     ],
 )
 
@@ -26,4 +28,16 @@ celery_app.conf.update(
     task_always_eager=settings.CELERY_TASK_ALWAYS_EAGER,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    beat_schedule={
+        # 05:00 UTC = 10:00 Toshkent — subscription expiry <= 3 days
+        "telegram-subscription-expiry-daily": {
+            "task": "notifications.run_subscription_expiry_reminders",
+            "schedule": crontab(hour=5, minute=0),
+        },
+        # 14:00 UTC = 19:00 Toshkent — daily streak reminder
+        "telegram-daily-streak-evening": {
+            "task": "notifications.run_daily_streak_reminders",
+            "schedule": crontab(hour=14, minute=0),
+        },
+    },
 )

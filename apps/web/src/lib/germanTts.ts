@@ -1,4 +1,4 @@
-import { API_BASE } from './api';
+import { resolveApiBase } from './api';
 
 let currentAudio: HTMLAudioElement | null = null;
 let playbackToken = 0;
@@ -81,7 +81,74 @@ export function playGermanAudio(text: string, onEnd?: () => void, rate?: number)
 
   const token = playbackToken;
   const ttsText = cleanText.slice(0, 600);
-  const url = `${API_BASE}/practice/tts?tl=de&text=${encodeURIComponent(ttsText)}`;
+  const url = `${resolveApiBase()}/practice/tts?tl=de&text=${encodeURIComponent(ttsText)}`;
+  const clampedRate =
+    typeof rate === 'number' && Number.isFinite(rate) ? Math.max(0.75, Math.min(1.25, rate)) : 1.0;
+
+  try {
+    const audio = new Audio(url);
+    audio.playbackRate = clampedRate;
+    currentAudio = audio;
+    let fellBack = false;
+
+    const triggerFallback = () => {
+      if (fellBack || playbackToken !== token) return;
+      fellBack = true;
+      if (currentAudio === audio) {
+        currentAudio = null;
+      }
+      speakWithSpeechSynthesis(cleanText, token, onEnd, rate);
+    };
+
+    audio.addEventListener('ended', () => {
+      if (currentAudio === audio) {
+        currentAudio = null;
+      }
+      if (playbackToken === token) {
+        onEnd?.();
+      }
+    });
+
+    audio.addEventListener('error', triggerFallback);
+
+    const playPromise = audio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(triggerFallback);
+    }
+  } catch {
+    speakWithSpeechSynthesis(cleanText, token, onEnd, rate);
+  }
+
+  return () => {
+    if (playbackToken === token) {
+      stopGermanAudio();
+    }
+  };
+}
+
+/**
+ * Play natural bilingual (Uzbek/Russian + German) persona speech using Gemini Neural TTS WAV.
+ * Falls back cleanly to browser speechSynthesis so animation state always resolves.
+ */
+export function playBilingualAudio(
+  text: string,
+  voiceGender: 'male' | 'female' = 'male',
+  onEnd?: () => void,
+  rate?: number
+): () => void {
+  const cleanText = text.trim();
+  stopGermanAudio();
+
+  if (!cleanText || typeof window === 'undefined') {
+    onEnd?.();
+    return () => undefined;
+  }
+
+  const token = playbackToken;
+  const ttsText = cleanText.slice(0, 850);
+  const url = `${resolveApiBase()}/practice/tts?tl=bilingual&voice=${encodeURIComponent(
+    voiceGender
+  )}&text=${encodeURIComponent(ttsText)}`;
   const clampedRate =
     typeof rate === 'number' && Number.isFinite(rate) ? Math.max(0.75, Math.min(1.25, rate)) : 1.0;
 

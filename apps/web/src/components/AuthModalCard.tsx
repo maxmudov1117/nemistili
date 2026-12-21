@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n/context';
 import { useAuth } from '@/lib/auth/context';
@@ -10,7 +11,7 @@ import {
 } from '@/lib/api';
 
 const CURRENT_YEAR = new Date().getFullYear();
-const TELEGRAM_BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'testnemidbot').replace(/^@/, '');
+const TELEGRAM_BOT_USERNAME = (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || 'doychabot').replace(/^@/, '');
 const TELEGRAM_BOT_HANDLE = `@${TELEGRAM_BOT_USERNAME}`;
 const TELEGRAM_BOT_START_URL = `https://t.me/${TELEGRAM_BOT_USERNAME}?start=code`;
 
@@ -168,7 +169,9 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
         }}
       >
         <div className="row-wrap" style={{ gap: '0.5rem' }}>
-          <span className="brand-square" aria-hidden="true" />
+          <span className="brand-square" aria-hidden="true" style={{ width: '28px', height: '28px', fontSize: '0.88rem' }}>
+            S
+          </span>
           <span className="kicker kicker-accent">{t.auth.kicker}</span>
         </div>
 
@@ -334,10 +337,10 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
                   className="btn btn-dark"
                   disabled={googleLoading}
                   onClick={handleGoogleLogin}
-                  style={{ width: '100%', justifyContent: 'space-between', padding: '0.85rem 1rem' }}
+                  style={{ width: '100%', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem 0.65rem', padding: '0.75rem 1rem', textAlign: 'left' }}
                 >
-                  <span className="row-wrap" style={{ gap: '0.65rem' }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                       <path d="M20.5 12.2c0-.7-.06-1.35-.18-2H12v3.8h4.75a4.1 4.1 0 0 1-1.77 2.68v2.22h2.86c1.68-1.54 2.66-3.82 2.66-6.7Z" />
                       <path d="M12 20.5c2.4 0 4.4-.8 5.84-2.15l-2.86-2.22c-.8.54-1.82.87-2.98.87-2.3 0-4.24-1.55-4.94-3.64H4.1v2.28A8.5 8.5 0 0 0 12 20.5Z" />
                       <path d="M7.06 13.36a5.1 5.1 0 0 1 0-3.22V7.86H4.1a8.5 8.5 0 0 0 0 7.78l2.96-2.28Z" />
@@ -345,7 +348,7 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
                     </svg>
                     <span>{googleLoading ? t.auth.redirectingGoogle : t.auth.googleBtn}</span>
                   </span>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                     <path d="M4.5 12h15M13.5 6l6 6-6 6" />
                   </svg>
                 </button>
@@ -355,16 +358,16 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
                   className="btn btn-outline"
                   disabled={googleLoading}
                   onClick={handleTelegramStart}
-                  style={{ width: '100%', justifyContent: 'space-between', padding: '0.85rem 1rem' }}
+                  style={{ width: '100%', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem 0.65rem', padding: '0.75rem 1rem', textAlign: 'left' }}
                 >
-                  <span className="row-wrap" style={{ gap: '0.65rem' }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                       <path d="M21 4.5L3.5 11.4l6.2 2.1 2.2 6.2 3.1-3.3 4.3 3.1L21 4.5Z" />
                       <path d="M9.7 13.5L21 4.5" />
                     </svg>
                     <span>{t.auth.telegramBtn}</span>
                   </span>
-                  <span className="font-mono xs muted">{TELEGRAM_BOT_HANDLE}</span>
+                  <span className="font-mono xs muted" style={{ overflowWrap: 'anywhere' }}>{TELEGRAM_BOT_HANDLE}</span>
                 </button>
 
                 {/* Mandatory Age (16+) & AI/Voice Processing Consent (TZ 3.1 / 9.2) */}
@@ -425,7 +428,7 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
   );
 
   if (asOverlay) {
-    return (
+    const overlay = (
       <div
         onClick={onClose}
         style={{
@@ -438,11 +441,13 @@ export function AuthModalCard({ onClose, asOverlay = false, initialError = '' }:
           justifyContent: 'center',
           padding: '1rem',
           overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
         }}
       >
         {cardContent}
       </div>
     );
+    return typeof document !== 'undefined' ? createPortal(overlay, document.body) : null;
   }
 
   return cardContent;

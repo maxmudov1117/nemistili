@@ -76,6 +76,21 @@ class TelegramLoginRequest(BaseModel):
     device_name: str = "Telegram Client"
 
 
+class TelegramMiniAppAuthRequest(BaseModel):
+    init_data: str = Field(..., min_length=10)
+    link_code: str | None = Field(default=None, min_length=6, max_length=6)
+    device_name: str = "Telegram Mini App"
+
+
+class TelegramLinkCodeResponse(BaseModel):
+    code: str
+    expires_in_seconds: int
+
+
+class TelegramMiniAppLinkRequest(BaseModel):
+    init_data: str = Field(..., min_length=10)
+
+
 class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(..., min_length=10)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -547,3 +548,68 @@ class CatalogService:
             "answer_key_json": tv.answer_key_json,
             "created_at": task.created_at.isoformat(),
         }
+
+    async def list_published_mock_items(
+        self,
+        *,
+        module_code: str | None = None,
+        cefr_code: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return published CMS mock packs (`prompt_json.mock_pack == True`) with 7-day `is_new` badge."""
+        norm_mod = module_code.strip().lower() if module_code else None
+        if norm_mod == "horen":
+            norm_mod = "hoeren"
+        norm_cefr = cefr_code.strip().upper() if cefr_code else None
+
+        stmt = (
+            select(Task, TaskType, ExamModule, ExamLevel)
+            .join(TaskType, Task.task_type_id == TaskType.id)
+            .join(ExamModule, TaskType.module_id == ExamModule.id)
+            .join(ExamLevel, ExamModule.level_id == ExamLevel.id)
+            .where(Task.deleted_at.is_(None))
+            .order_by(Task.created_at.desc())
+        )
+        if norm_mod:
+            stmt = stmt.where(ExamModule.code == norm_mod)
+        if norm_cefr:
+            stmt = stmt.where(ExamLevel.cefr_code == norm_cefr)
+
+        rows = (await self.db.execute(stmt)).all()
+        now_utc = datetime.now(timezone.utc)
+        results: list[dict[str, Any]] = []
+        for task, _tt, mod, lvl in rows:
+            tv_stmt = (
+                select(TaskVersion)
+                .where(TaskVersion.task_id == task.id)
+                .order_by(TaskVersion.version_number.desc())
+                .limit(1)
+            )
+            tv = (await self.db.execute(tv_stmt)).scalar_one_or_none()
+            if not tv or tv.status != ContentStatus.PUBLISHED.value:
+                continue
+            pjson = tv.prompt_json or {}
+            if not isinstance(pjson, dict) or pjson.get("mock_pack") is not True:
+                continue
+
+            created = task.created_at
+            if created is not None:
+                created_utc = created.replace(tzinfo=timezone.utc) if created.tzinfo is None else created.astimezone(timezone.utc)
+                is_new = (now_utc - created_utc) <= timedelta(days=7)
+                created_iso = created_utc.isoformat()
+            else:
+                is_new = False
+                created_iso = ""
+
+            results.append(
+                {
+                    "id": str(task.id),
+                    "slug": task.slug,
+                    "module_code": mod.code,
+                    "cefr_code": lvl.cefr_code,
+                    "title": task.title,
+                    "prompt_json": pjson,
+                    "created_at": created_iso,
+                    "is_new": is_new,
+                }
+            )
+        return results

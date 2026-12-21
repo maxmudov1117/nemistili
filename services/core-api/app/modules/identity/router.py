@@ -37,12 +37,15 @@ from app.modules.identity.schemas import (
     ParentalConsentResponse,
     ProfileUpdateRequest,
     RefreshTokenRequest,
+    TelegramLinkCodeResponse,
     TelegramLoginRequest,
+    TelegramMiniAppAuthRequest,
+    TelegramMiniAppLinkRequest,
     TokenPairResponse,
     UserPublic,
     Verify2FARequest,
 )
-from app.modules.identity.service import IdentityService
+from app.modules.identity.service import IdentityService, create_telegram_link_code
 from app.modules.identity.telegram_poller import (
     TELEGRAM_CODE_MAX_ATTEMPTS,
     check_telegram_code_lockout,
@@ -463,6 +466,42 @@ async def telegram_bot_login(body: TelegramLoginRequest, request: Request, db: A
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )
+
+
+@router.post("/auth/telegram/miniapp", response_model=TokenPairResponse)
+async def telegram_miniapp_login(
+    body: TelegramMiniAppAuthRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Authenticate or link a user from verified Telegram Mini App `initData` (HMAC-SHA256)."""
+    svc = IdentityService(db)
+    return await svc.login_with_telegram_miniapp(
+        init_data=body.init_data,
+        link_code=body.link_code,
+        device_name=body.device_name,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+
+@router.post("/auth/telegram/link-code", response_model=TelegramLinkCodeResponse)
+async def request_telegram_link_code(user: User = Depends(get_current_user)):
+    """Generate a single-use 5-minute 6-digit code to safely link a Telegram account to this web user."""
+    code, expires_in = create_telegram_link_code(user.id)
+    return TelegramLinkCodeResponse(code=code, expires_in_seconds=expires_in)
+
+
+@router.post("/auth/telegram/miniapp/link", response_model=UserPublic)
+async def link_telegram_miniapp(
+    body: TelegramMiniAppLinkRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Attach verified Telegram Mini App identity to the currently authenticated web account."""
+    svc = IdentityService(db)
+    updated = await svc.link_telegram_miniapp_to_user(current_user=user, init_data=body.init_data)
+    return UserPublic.model_validate(updated)
 
 
 @router.post("/auth/refresh", response_model=TokenPairResponse)

@@ -92,7 +92,7 @@ export default function AuthPage() {
   return (
     <div
       style={{
-        minHeight: 'calc(100vh - 140px)',
+        minHeight: 'calc(100dvh - 140px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -100,7 +100,7 @@ export default function AuthPage() {
         backgroundColor: 'var(--bg)',
       }}
     >
-      <Suspense fallback={<div className="skeleton" style={{ width: '440px', height: '320px' }} />}>
+      <Suspense fallback={<div className="skeleton" style={{ width: '100%', maxWidth: '440px', height: '320px' }} />}>
         <AuthPageContent />
       </Suspense>
     </div>

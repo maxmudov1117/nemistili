@@ -14,7 +14,7 @@ from app.modules.billing.models import SubscriptionStatus
 class PlanCreate(BaseModel):
     code: str
     name: str
-    tier: str = Field(default="premium", pattern=r"^(freemium|premium|b2b)$")
+    tier: str = Field(default="premium", pattern=r"^(freemium|premium|b2b|topup)$")
     price_tiyin: int = Field(..., ge=0)
     currency: str = "UZS"
     billing_period_days: int = 30
@@ -39,9 +39,9 @@ class PlanOut(BaseModel):
 
 class PlanUpdate(BaseModel):
     name: str | None = None
-    tier: str | None = Field(default=None, pattern=r"^(freemium|premium|b2b)$")
+    tier: str | None = Field(default=None, pattern=r"^(freemium|premium|b2b|topup)$")
     price_tiyin: int | None = Field(default=None, ge=0)
-    billing_period_days: int | None = Field(default=None, ge=1)
+    billing_period_days: int | None = Field(default=None, ge=0)
     trial_days: int | None = Field(default=None, ge=0)
     features_json: dict[str, Any] | None = None
     is_active: bool | None = None

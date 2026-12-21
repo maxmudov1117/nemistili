@@ -50,7 +50,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
       {
         num: '01',
         title: 'Gapiring',
-        summary: 'Goethe / telc B1 formatidagi savolga jonli mikrofonda javob bering.',
+        summary: 'Goethe / telc / CEFR B1 formatidagi savolga jonli mikrofonda javob bering.',
         statusTag: 'OVOZ YOZILMOQDA',
       },
       {
@@ -79,7 +79,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
     transcriptHeader: 'AYTILGAN NUTQ MATNI',
     transcriptNote: 'Xatolar avtomatik tuzatilmaydi — baholash uchun asl nutq saqlanadi.',
     scoreHeader: 'BAHOLASH NATIJASI',
-    scoreDisclaimer: 'Taxminiy baho — rasmiy Goethe / telc natijasi emas.',
+    scoreDisclaimer: 'Taxminiy baho — rasmiy Goethe / telc / CEFR natijasi emas.',
     criteria: [
       { label: 'Grammatik', score: 66, note: 'Perfekt (sein) va weil gap tartibi' },
       { label: 'Wortschatz', score: 78, note: 'B1 mavzuga mos lug‘at boyligi' },
@@ -101,7 +101,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
       {
         num: '01',
         title: 'Говорите',
-        summary: 'Ответьте в микрофон на задание формата Goethe / telc B1.',
+        summary: 'Ответьте в микрофон на задание формата Goethe / telc / CEFR B1.',
         statusTag: 'ЗАПИСЬ ГОЛОСА',
       },
       {
@@ -130,7 +130,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
     transcriptHeader: 'ТЕКСТ ВАШЕГО ОТВЕТА',
     transcriptNote: 'Ошибки не исправляются автоматически — сохраняется точная речь кандидата.',
     scoreHeader: 'РЕЗУЛЬТАТ ОЦЕНКИ',
-    scoreDisclaimer: 'Ориентировочная оценка — не является официальным результатом Goethe / telc.',
+    scoreDisclaimer: 'Ориентировочная оценка — не является официальным результатом Goethe / telc / CEFR.',
     criteria: [
       { label: 'Grammatik', score: 66, note: 'Perfekt с sein и порядок слов после weil' },
       { label: 'Wortschatz', score: 78, note: 'Лексика соответствует теме уровня B1' },
@@ -152,7 +152,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
       {
         num: '01',
         title: 'Sprechen',
-        summary: 'Beantworten Sie eine authentische Goethe-/telc-B1-Aufgabe per Mikrofon.',
+        summary: 'Beantworten Sie eine authentische Goethe- / telc- / CEFR-B1-Aufgabe per Mikrofon.',
         statusTag: 'SPRACHAUFNAHME',
       },
       {
@@ -181,7 +181,7 @@ const STORY_COPY: Record<Locale, StoryDictionary> = {
     transcriptHeader: 'GESPROCHENER TEXT',
     transcriptNote: 'Fehler werden nicht geglättet — die Originaläußerung bleibt prüfbar.',
     scoreHeader: 'BEWERTUNGSERGEBNIS',
-    scoreDisclaimer: 'Richtwert — kein offizielles Goethe- oder telc-Prüfungsergebnis.',
+    scoreDisclaimer: 'Richtwert — kein offizielles Goethe-, telc- oder CEFR-Prüfungsergebnis.',
     criteria: [
       { label: 'Grammatik', score: 66, note: 'Perfekt mit sein & Nebensatzstellung nach weil' },
       { label: 'Wortschatz', score: 78, note: 'Themenadäquater B1-Wortschatz' },

@@ -427,14 +427,16 @@ async def seed_exam_profiles(db: AsyncSession) -> dict:
             billing_period_days=30,
             trial_days=0,
             features_json={
-                "daily_tasks": 3,
+                "daily_tasks": 2,
+                "speaking_minutes_limit": 10,
+                "ai_speaking_monthly": 10,
                 "ai_writing_monthly": 2,
-                "ai_speaking_monthly": 1,
+                "placement_limit": 1,
                 "subtitle": "Boshlash va platformani bepul sinash uchun",
                 "features": [
-                    "Bepul CEFR daraja testi (B1/B2)",
-                    "Kuniga 3 ta AI mashq",
-                    "Sprechen & Schreiben namunaviy tahlili",
+                    "10 daqiqa jonli AI Speaking sinovi (2 × 5 daq)",
+                    "1 ta bepul CEFR daraja testi (A1–B2)",
+                    "2 ta yozma Schreiben AI tekshiruvi",
                     "Asosiy xatolar bo'yicha qisqa tavsiyalar",
                 ],
             },
@@ -448,14 +450,37 @@ async def seed_exam_profiles(db: AsyncSession) -> dict:
             trial_days=0,
             features_json={
                 "daily_tasks": "unlimited",
+                "speaking_minutes_limit": 90,
+                "ai_speaking_monthly": 90,
                 "ai_writing_monthly": 30,
-                "ai_speaking_monthly": 20,
                 "subtitle": "1 oylik to'liq imtihon tayyorgarligi",
                 "features": [
-                    "Barcha B1/B2 modullar (Sprechen, Schreiben, Lesen, Hören)",
-                    "Cheksiz kunlik mashqlar va 30 ta yozma AI tekshiruv",
-                    "Real vaqtda AI suhbatdosh bilan Sprechen mashqi",
-                    "Shaxsiy imtihon sanasi taymeri va tayyorgarlik rejasi",
+                    "90 daqiqa jonli AI Speaking (O'zbek + Nemis)",
+                    "30 ta Schreiben yozma AI tekshiruvi",
+                    "Cheksiz Lesen, Hören va Daraja testlari",
+                    "Shaxsiy imtihon sanasi taymeri va reja",
+                ],
+            },
+        ),
+        PlanCreate(
+            code="pro",
+            name="Pro",
+            tier="premium",
+            price_tiyin=7_900_000,  # 79,000 UZS / oy
+            billing_period_days=30,
+            trial_days=0,
+            features_json={
+                "daily_tasks": "unlimited",
+                "speaking_minutes_limit": 220,
+                "ai_speaking_monthly": 220,
+                "ai_writing_monthly": 80,
+                "badge": "Eng ommabop",
+                "subtitle": "Intensiv tayyorgarlik va har kungi jonli suhbat",
+                "features": [
+                    "220 daqiqa jonli AI Speaking (kuniga ~7 daq)",
+                    "80 ta Schreiben yozma AI tekshiruvi",
+                    "Cheksiz Lesen, Hören va Daraja testlari",
+                    "To'liq A1–B2 mock imtihon va progress tahlili",
                 ],
             },
         ),
@@ -468,22 +493,51 @@ async def seed_exam_profiles(db: AsyncSession) -> dict:
             trial_days=0,
             features_json={
                 "daily_tasks": "unlimited",
+                "speaking_minutes_limit": 240,
+                "ai_speaking_monthly": 240,
                 "ai_writing_monthly": 100,
-                "ai_speaking_monthly": 60,
                 "badge": "3 oy bittada · Chegirma",
                 "regular_price_uzs": 117000,
                 "subtitle": "3 oylik chegirmali paket — bittada arzonroq to'lov",
                 "features": [
-                    "Standart tarifdagi barcha imkoniyatlar (90 kun davomida)",
-                    "Bittada to'lov — 3 oyga 18 000 so'm tejaladi (33 000 so'm/oy)",
-                    "Kengaytirilgan Sprechen & Schreiben AI limiti",
-                    "To'liq B1/B2 imtihon mashqlari va progress tahlili",
+                    "90 kun davomida jami 240 daqiqa jonli Speaking",
+                    "100 ta Schreiben yozma AI tekshiruvi",
+                    "Bittada to'lov — 18 000 so'm tejaladi (33 000 so'm/oy)",
+                    "To'liq A1–B2 imtihon mashqlari va progress tahlili",
+                ],
+            },
+        ),
+        PlanCreate(
+            code="topup-60",
+            name="Kuymas +60 daqiqa",
+            tier="topup",
+            price_tiyin=2_500_000,  # 25,000 UZS one-time permanent bonus minutes
+            billing_period_days=0,
+            trial_days=0,
+            features_json={
+                "is_topup": True,
+                "bonus_minutes": 60,
+                "badge": "Kuymas paket",
+                "subtitle": "Muddati cheklanmagan qo'shimcha jonli Speaking daqiqalari",
+                "features": [
+                    "+60 daqiqa jonli AI Speaking (muddati tugamaydi)",
+                    "Asosiy tarifingiz tugaganda avtomatik ishlaydi",
+                    "Istalgan tarif bilan birga ishlatish mumkin",
                 ],
             },
         ),
     ]
     for plan_data in default_plans:
-        if plan_data.code not in existing_by_code:
+        existing = existing_by_code.get(plan_data.code)
+        if not existing:
             await billing.create_plan(plan_data)
+        else:
+            # Backfill quota keys on pre-existing seeded plans without overwriting manual admin pricing
+            feat = dict(existing.features_json or {})
+            if plan_data.tier != "topup" and "speaking_minutes_limit" not in feat:
+                merged = dict(plan_data.features_json or {})
+                existing.features_json = merged
+            elif plan_data.tier == "topup" and "bonus_minutes" not in feat:
+                existing.features_json = dict(plan_data.features_json or {})
 
     return summary

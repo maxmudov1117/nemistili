@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 import uuid
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -40,6 +40,24 @@ from app.modules.billing.schemas import (
     WebhookPayload,
     WebhookResponse,
 )
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _is_subscription_expired(sub: Subscription, now: datetime) -> bool:
+    period_end = _as_utc(sub.current_period_end)
+    grace_until = _as_utc(sub.grace_until)
+    if period_end is None:
+        return False
+    effective_end = max(period_end, grace_until) if grace_until is not None else period_end
+    now_utc = _as_utc(now) or now
+    return effective_end < now_utc
+
 
 logger = get_logger("sprachwerk.billing.service")
 
@@ -638,6 +656,41 @@ class BillingService:
             receipt.admin_note = admin_note
 
         plan = await self.get_plan_by_id(receipt.plan_id)
+        is_topup = plan.tier == "topup" or bool((plan.features_json or {}).get("is_topup"))
+
+        from app.modules.identity.service import IdentityService
+
+        user = await IdentityService(self.db).get_user_by_id(receipt.user_id)
+
+        if is_topup:
+            added_min = int((plan.features_json or {}).get("bonus_minutes") or 60)
+            if user:
+                user.bonus_minutes = int(user.bonus_minutes or 0) + added_min
+            ledger = LedgerEntry(
+                user_id=receipt.user_id,
+                subscription_id=None,
+                provider="manual_card",
+                provider_tx_id=f"manual_rcpt:{receipt.id}",
+                entry_type="charge",
+                amount_tiyin=receipt.amount_tiyin,
+                currency=plan.currency,
+                metadata_json={
+                    "receipt_id": str(receipt.id),
+                    "plan_code": plan.code,
+                    "plan_name": plan.name,
+                    "bonus_minutes": added_min,
+                },
+            )
+            self.db.add(ledger)
+            await self.db.flush()
+
+            if user and user.telegram_id:
+                await send_telegram_text(
+                    user.telegram_id,
+                    f"To'lovingiz tasdiqlandi! +{added_min} kuymas daqiqa hisobingizga qo'shildi. Omad!",
+                )
+            return self._serialize_receipt(receipt, plan=plan, user=user)
+
         period_days = plan.billing_period_days if plan.billing_period_days > 0 else 30
 
         # Activate existing subscription or create a new active subscription
@@ -677,19 +730,16 @@ class BillingService:
             entry_type="charge",
             amount_tiyin=receipt.amount_tiyin,
             currency=plan.currency,
-            metadata_json={"receipt_id": str(receipt.id), "plan_code": plan.code},
+            metadata_json={"receipt_id": str(receipt.id), "plan_code": plan.code, "plan_name": plan.name},
         )
         self.db.add(ledger)
         await self.db.flush()
 
         # Notify learner via Telegram if linked
-        from app.modules.identity.service import IdentityService
-
-        user = await IdentityService(self.db).get_user_by_id(receipt.user_id)
         if user and user.telegram_id:
             await send_telegram_text(
                 user.telegram_id,
-                f"✅ To'lovingiz tasdiqlandi! '{plan.name}' tarifi {period_days} kunga faollashtirildi. Omad!",
+                f"To'lovingiz tasdiqlandi! '{plan.name}' tarifi {period_days} kunga faollashtirildi. Omad!",
             )
 
         return self._serialize_receipt(receipt, plan=plan, user=user)
@@ -739,6 +789,7 @@ class BillingService:
         self,
         user_id: uuid.UUID,
         plan_id: uuid.UUID | None,
+        duration_days: int | None = None,
     ) -> Subscription | None:
         now = utcnow()
         existing_subs = await self.list_user_subscriptions(user_id)
@@ -751,7 +802,11 @@ class BillingService:
             return None
 
         plan = await self.get_plan_by_id(plan_id)
-        period_days = plan.billing_period_days if plan.billing_period_days > 0 else 30
+        period_days = (
+            duration_days
+            if duration_days is not None and duration_days > 0
+            else (plan.billing_period_days if plan.billing_period_days > 0 else 30)
+        )
         if existing_subs:
             sub = existing_subs[0]
             sub.plan_id = plan.id
@@ -775,6 +830,7 @@ class BillingService:
         return sub
 
     async def get_active_subscription_for_user(self, user_id: uuid.UUID) -> dict[str, Any] | None:
+        now = utcnow()
         stmt = (
             select(Subscription)
             .where(
@@ -785,10 +841,17 @@ class BillingService:
             .order_by(Subscription.current_period_end.desc())
         )
         subs = list((await self.db.execute(stmt)).scalars().all())
+        expired_any = False
         for sub in subs:
+            if _is_subscription_expired(sub, now):
+                sub.status = SubscriptionStatus.EXPIRED.value
+                expired_any = True
+                continue
             plan = await self.get_plan_by_id(sub.plan_id)
             if sub.status == SubscriptionStatus.TRIAL.value and plan.trial_days <= 0:
                 continue
+            if expired_any:
+                await self.db.flush()
             return {
                 "subscription_id": str(sub.id),
                 "plan_id": str(plan.id),
@@ -796,13 +859,17 @@ class BillingService:
                 "name": plan.name,
                 "tier": plan.tier,
                 "status": sub.status,
+                "current_period_start": sub.current_period_start.isoformat() if sub.current_period_start else None,
                 "current_period_end": sub.current_period_end.isoformat(),
             }
+        if expired_any:
+            await self.db.flush()
         return None
 
     async def get_active_subscriptions_by_user_ids(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
         if not user_ids:
             return {}
+        now = utcnow()
         stmt = (
             select(Subscription)
             .where(
@@ -815,7 +882,12 @@ class BillingService:
         subs = list((await self.db.execute(stmt)).scalars().all())
         plans_map = {p.id: p for p in await self.list_all_plans()}
         result: dict[uuid.UUID, dict[str, Any]] = {}
+        expired_any = False
         for sub in subs:
+            if _is_subscription_expired(sub, now):
+                sub.status = SubscriptionStatus.EXPIRED.value
+                expired_any = True
+                continue
             if sub.user_id not in result:
                 plan = plans_map.get(sub.plan_id)
                 if sub.status == SubscriptionStatus.TRIAL.value and (not plan or plan.trial_days <= 0):
@@ -827,8 +899,11 @@ class BillingService:
                     "name": plan.name if plan else "Unknown",
                     "tier": plan.tier if plan else "freemium",
                     "status": sub.status,
+                    "current_period_start": sub.current_period_start.isoformat() if sub.current_period_start else None,
                     "current_period_end": sub.current_period_end.isoformat(),
                 }
+        if expired_any:
+            await self.db.flush()
         return result
 
     async def is_user_premium(self, user_id: uuid.UUID) -> bool:
@@ -888,6 +963,7 @@ class BillingService:
                         select(func.count(func.distinct(Subscription.user_id))).where(
                             Subscription.plan_id.in_(premium_plan_ids),
                             Subscription.status.in_([SubscriptionStatus.ACTIVE.value, SubscriptionStatus.TRIAL.value]),
+                            Subscription.current_period_end >= now,
                             Subscription.deleted_at.is_(None),
                         )
                     )

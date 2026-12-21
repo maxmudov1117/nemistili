@@ -2,9 +2,14 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n/context';
-import { fetchAttemptResult, type AttemptResult, type TranscriptEvidence } from '@/lib/api';
+import {
+  addWeeklyPlanItem,
+  fetchAttemptResult,
+  type AttemptResult,
+  type TranscriptEvidence,
+} from '@/lib/api';
 import { playGermanAudio, stopGermanAudio } from '@/lib/germanTts';
 import { DisclaimerBanner } from '@/components/DisclaimerBanner';
 import { CefrScaleBar } from '@/components/CefrScaleBar';
@@ -21,6 +26,7 @@ function fmtTimestamp(sec: number): string {
 
 export default function ResultDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { t, formatDate } = useI18n();
   const [result, setResult] = useState<AttemptResult | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -28,6 +34,7 @@ export default function ResultDetailPage() {
   const [isPlayingQuote, setIsPlayingQuote] = useState(false);
   const [storyOpen, setStoryOpen] = useState(false);
   const [storyCopied, setStoryCopied] = useState(false);
+  const [addingToPlan, setAddingToPlan] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -82,7 +89,7 @@ export default function ResultDetailPage() {
   if (!result) {
     return (
       <div className="container stack-md" style={{ paddingTop: '2.5rem' }} aria-busy="true">
-        <div className="skeleton" style={{ height: '32px', width: '240px' }} />
+        <div className="skeleton" style={{ height: '32px', width: '100%', maxWidth: '240px' }} />
         <div className="skeleton" style={{ height: '140px', width: '100%' }} />
         <div className="skeleton" style={{ height: '240px', width: '100%' }} />
       </div>
@@ -90,6 +97,37 @@ export default function ResultDetailPage() {
   }
 
   const moduleName = result.module.charAt(0).toUpperCase() + result.module.slice(1);
+
+  const handleAddToPlan = async () => {
+    if (addingToPlan) return;
+    setAddingToPlan(true);
+    try {
+      const sortedCriteria = [...(result.criteria || [])].sort(
+        (a, b) => (a.score / Math.max(1, a.maxScore)) - (b.score / Math.max(1, b.maxScore))
+      );
+      const weakest = sortedCriteria[0];
+      const skillFocus =
+        weakest?.nameDe ||
+        result.nextSteps?.[0] ||
+        `${moduleName} (${result.targetLevel}) takrorlash`;
+      const desc =
+        result.nextSteps?.[0] ||
+        `${moduleName} Mock natijasi (${result.scoreTotal}/100 · ${result.estimatedBand}) bo‘yicha maqsadli mashq.`;
+
+      await addWeeklyPlanItem({
+        skill_focus: skillFocus,
+        recommended_module: result.module,
+        title_uz: `${moduleName} (${result.targetLevel}): ${skillFocus}`,
+        description_uz: desc,
+        estimated_minutes: 20,
+      });
+    } catch {
+      // Guests or network issues still proceed to /plan
+    } finally {
+      setAddingToPlan(false);
+      router.push('/plan');
+    }
+  };
 
   return (
     <div className="container stack-lg" style={{ paddingTop: '2.25rem', paddingBottom: '3rem' }}>
@@ -133,9 +171,14 @@ export default function ResultDetailPage() {
             highlight
           />
           <div className="row-wrap" style={{ paddingTop: '0.5rem' }}>
-            <Link href="/plan" className="btn btn-primary btn-sm">
-              {t.results.goToPlan}
-            </Link>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={addingToPlan}
+              onClick={() => void handleAddToPlan()}
+            >
+              {addingToPlan ? 'Qo‘shilmoqda...' : t.results.goToPlan}
+            </button>
             <Link
               href={result.module === 'schreiben' ? '/schreiben' : '/sprechen'}
               className="btn btn-outline btn-sm"
@@ -172,7 +215,7 @@ export default function ResultDetailPage() {
               className="btn btn-outline btn-sm"
               onClick={async () => {
                 const shareText = [
-                  `Sprachwerk · ${moduleName} (${result.targetLevel})`,
+                  `doycha · ${moduleName} (${result.targetLevel})`,
                   `Taxminiy daraja: ${result.estimatedBand} (${result.scoreTotal}/100, ±${result.confidenceMargin}%)`,
                   ...result.criteria
                     .slice(0, 4)
@@ -211,8 +254,10 @@ export default function ResultDetailPage() {
           >
             <div className="row-between rule-b" style={{ paddingBottom: '0.75rem' }}>
               <div className="row-wrap" style={{ gap: '0.45rem', alignItems: 'center' }}>
-                <span className="brand-square" aria-hidden="true" />
-                <span className="kicker">SPRACHWERK</span>
+                <span className="brand-square" aria-hidden="true" style={{ width: '28px', height: '28px', fontSize: '0.88rem' }}>
+                  S
+                </span>
+                <span className="kicker">DOYCHA</span>
               </div>
               <span className="font-mono xs muted">{result.targetLevel} · {moduleName.toUpperCase()}</span>
             </div>
@@ -255,7 +300,7 @@ export default function ResultDetailPage() {
             >
               <span className="kicker kicker-accent">MUHIM IZOH</span>
               <span className="xs muted">
-                Taxminiy baho — rasmiy imtihon natijasi emas (Goethe/telc formati bo‘yicha mustaqil mashq).
+                Taxminiy baho — rasmiy imtihon natijasi emas (Goethe / telc / CEFR formati bo‘yicha mustaqil mashq).
               </span>
             </div>
           </div>
@@ -268,8 +313,8 @@ export default function ResultDetailPage() {
           <h2 id="rubric-table-heading" className="kicker">
             {t.results.rubricTitle}
           </h2>
-          <div className="table-wrap surface rule-all">
-            <table className="swiss-table">
+          <div className="table-wrap table-wrap-cards surface rule-all">
+            <table className="swiss-table swiss-table-cards">
               <thead>
                 <tr>
                   <th>{t.results.colNum}</th>
@@ -284,11 +329,11 @@ export default function ResultDetailPage() {
                   const pct = c.maxScore > 0 ? Math.round((c.score / c.maxScore) * 100) : 0;
                   return (
                     <tr key={`${c.id}-${idx}`}>
-                      <td className="font-mono xs muted">{idx + 1}</td>
-                      <td lang="de" style={{ fontWeight: 500 }}>
+                      <td data-label={t.results.colNum} className="font-mono xs muted">{idx + 1}</td>
+                      <td data-label={t.results.criterionCol} lang="de" style={{ fontWeight: 500 }}>
                         {c.nameDe}
                       </td>
-                      <td className="font-mono small">
+                      <td data-label={t.results.scoreCol} className="font-mono small">
                         <strong>{c.score}</strong>/{c.maxScore}
                         <div
                           aria-hidden="true"
@@ -308,8 +353,8 @@ export default function ResultDetailPage() {
                           />
                         </div>
                       </td>
-                      <td className="font-mono small">{c.band}</td>
-                      <td className="small muted">{c.comment}</td>
+                      <td data-label={t.results.bandCol} className="font-mono small">{c.band}</td>
+                      <td data-label={t.results.commentCol} className="small muted td-stack">{c.comment}</td>
                     </tr>
                   );
                 })}

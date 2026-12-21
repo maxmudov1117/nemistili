@@ -5,6 +5,7 @@ export type ExamModule = 'sprechen' | 'schreiben' | 'lesen' | 'horen';
 
 export const ACCESS_TOKEN_KEY = 'sprachwerk_access_token';
 export const REFRESH_TOKEN_KEY = 'sprachwerk_refresh_token';
+export const USER_CACHE_KEY = 'sprachwerk_user_cache';
 
 export const API_BASE: string =
   process.env.NEXT_PUBLIC_API_BASE_URL ||
@@ -12,12 +13,27 @@ export const API_BASE: string =
     ? `${process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '')}/v1`
     : 'http://localhost:8000/v1');
 
+/**
+ * Returns same-origin '/v1' on any non-localhost domain (e.g. Cloudflare Tunnel HTTPS or production domain),
+ * eliminating mixed-content, CORS, and rebuild-per-URL issues. Keeps localhost:8000/v1 in local dev.
+ */
+export function resolveApiBase(): string {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      return '/v1';
+    }
+  }
+  return API_BASE;
+}
+
 export interface AuthUser {
   id: string;
   full_name?: string | null;
   email?: string | null;
   phone?: string | null;
   telegram_id?: string | number | null;
+  telegram_username?: string | null;
   roles?: string[];
   preferred_locale?: string | null;
   target_cefr_level?: string | null;
@@ -162,32 +178,169 @@ export function setStoredTokens(accessToken: string, refreshToken?: string | nul
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(REFRESH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedUser(): AuthUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(USER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthUser;
+    return parsed && typeof parsed === 'object' && parsed.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedUser(user: AuthUser | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user) {
+      window.localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+    } else {
+      window.localStorage.removeItem(USER_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function clearStoredTokens(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(ACCESS_TOKEN_KEY);
     window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+    window.localStorage.removeItem(USER_CACHE_KEY);
   } catch {
     // Ignore storage errors
   }
 }
 
+function isJwtExpiredOrExpiringSoon(token: string, skewSec = 45): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    if (typeof payload.exp !== 'number') return false;
+    return payload.exp * 1000 <= Date.now() + skewSec * 1000;
+  } catch {
+    return false;
+  }
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+/**
+ * Single-flight rotating refresh token renewal.
+ * Concurrent 401/expired callers share one request so rotated tokens never collide.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    const res = await fetch(`${resolveApiBase()}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        access_token: string;
+        refresh_token?: string;
+        user?: AuthUser;
+      };
+      if (!data?.access_token) return null;
+      setStoredTokens(data.access_token, data.refresh_token);
+      if (data.user) {
+        setCachedUser(data.user);
+      }
+      return data.access_token;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      clearStoredTokens();
+      return null;
+    }
+
+    throw new ApiError(res.status, `Refresh failed: HTTP ${res.status}`);
+  })();
+
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
+export async function ensureFreshAccessToken(): Promise<string | null> {
+  const access = getStoredAccessToken();
+  if (access && !isJwtExpiredOrExpiringSoon(access, 45)) {
+    return access;
+  }
+  if (!getStoredRefreshToken()) {
+    return access;
+  }
+  try {
+    const fresh = await refreshAccessToken();
+    return fresh ?? access;
+  } catch {
+    // Transient network/5xx error: keep existing token intact
+    return access;
+  }
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getStoredAccessToken();
+  const isRefreshPath = path.startsWith('/auth/refresh');
   const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
-  const headers: Record<string, string> = {
+  const baseHeaders: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(init?.headers ? (init.headers as Record<string, string>) : {}),
   };
 
-  if (token && !headers.Authorization) {
-    headers.Authorization = `Bearer ${token}`;
+  const callerProvidedAuth = Boolean(baseHeaders.Authorization);
+  if (!isRefreshPath && !callerProvidedAuth) {
+    const token = await ensureFreshAccessToken();
+    if (token) {
+      baseHeaders.Authorization = `Bearer ${token}`;
+    }
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  let res = await fetch(`${resolveApiBase()}${path}`, {
     ...init,
-    headers,
+    headers: baseHeaders,
   });
+
+  if (res.status === 401 && !isRefreshPath && !callerProvidedAuth && getStoredRefreshToken()) {
+    let fresh: string | null = null;
+    try {
+      fresh = await refreshAccessToken();
+    } catch {
+      fresh = null;
+    }
+    if (fresh) {
+      const retryHeaders: Record<string, string> = {
+        ...baseHeaders,
+        Authorization: `Bearer ${fresh}`,
+      };
+      res = await fetch(`${resolveApiBase()}${path}`, {
+        ...init,
+        headers: retryHeaders,
+      });
+    }
+  }
 
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -223,7 +376,9 @@ export function getGoogleLoginUrl(
   birthYear?: number,
   consent?: { age_confirmed?: boolean; terms_and_ai_consent?: boolean }
 ): string {
-  const url = new URL(`${API_BASE}/auth/google/login`);
+  const apiBase = resolveApiBase();
+  const originBase = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+  const url = new URL(`${apiBase}/auth/google/login`, originBase);
   if (birthYear && Number.isFinite(birthYear)) {
     url.searchParams.set('birth_year', String(birthYear));
   }
@@ -792,6 +947,7 @@ export interface AdminUserRecord {
   full_name?: string | null;
   email?: string | null;
   telegram_id?: string | number | null;
+  telegram_username?: string | null;
   roles: string[];
   plan_id?: string | null;
   plan_code: string;
@@ -821,16 +977,38 @@ export interface AdminTestItem {
   level: CefrLevel;
   title: string;
   prompt_de: string;
+  prompt_json?: Record<string, unknown>;
   status: 'draft' | 'published';
   created_at?: string;
+  is_new?: boolean;
 }
 
 export interface AdminTestPayload {
-  module: ExamModule;
+  module: ExamModule | 'hoeren';
   level: CefrLevel;
   title: string;
   prompt_de: string;
+  prompt_json?: Record<string, unknown>;
   status?: 'draft' | 'published';
+}
+
+export interface PublishedMockItem {
+  id: string;
+  slug: string;
+  module_code: 'lesen' | 'hoeren' | 'schreiben' | 'sprechen';
+  cefr_code: CefrLevel;
+  title: string;
+  prompt_json: Record<string, unknown>;
+  created_at: string;
+  is_new: boolean;
+}
+
+export interface GeneratedMockDraft {
+  source: string;
+  title: string;
+  module_code?: string;
+  cefr_code?: string;
+  prompt_json: Record<string, unknown>;
 }
 
 export interface BroadcastResult {
@@ -986,10 +1164,186 @@ function sortPlansForDisplay(plans: BillingPlan[]): BillingPlan[] {
     const c = p.code.toLowerCase();
     if (c === 'freemium' || c === 'free' || p.price_uzs === 0) return 0;
     if (c === 'standart' || c === 'standard') return 1;
-    if (c.includes('premium') || (p.billing_period_days ?? 30) >= 85) return 2;
-    return 3;
+    if (c === 'pro') return 2;
+    if (c.includes('premium') || (p.billing_period_days ?? 30) >= 85) return 3;
+    if (c.includes('topup') || p.tier === 'topup') return 4;
+    return 5;
   };
   return [...plans].sort((a, b) => rank(a) - rank(b) || a.price_uzs - b.price_uzs);
+}
+
+export interface UserQuotaSummary {
+  is_unlimited: boolean;
+  plan_code: string;
+  plan_name: string;
+  plan_tier?: string;
+  current_period_start?: string | null;
+  current_period_end?: string | null;
+  days_remaining?: number | null;
+  speaking_plan_limit_min: number;
+  speaking_used_min: number;
+  speaking_used_sec: number;
+  speaking_plan_remaining_sec: number;
+  bonus_minutes: number;
+  speaking_total_remaining_sec: number;
+  speaking_total_remaining_min: number;
+  max_call_sec: number;
+  writing_used: number;
+  writing_limit: number | null;
+  writing_remaining: number | null;
+  placement_used: number;
+  placement_limit: number | null;
+}
+
+export async function fetchMyQuota(): Promise<UserQuotaSummary> {
+  return apiFetch<UserQuotaSummary>('/billing/quota', { method: 'GET' });
+}
+
+export interface VocabularyCard {
+  id: string;
+  card_type: 'mistake' | 'phrase' | 'custom';
+  source_session_id: string | null;
+  front_de: string;
+  back_de: string;
+  explanation_uz: string;
+  issue_tag: string | null;
+  cefr_level: string;
+  mastered: boolean;
+  review_count: number;
+  next_review_at: string | null;
+  created_at: string | null;
+}
+
+export interface VocabularyDeckResponse {
+  cards: VocabularyCard[];
+  stats: {
+    total: number;
+    mistakes_count: number;
+    phrases_count: number;
+    custom_count: number;
+    mastered_count: number;
+    due_count: number;
+  };
+}
+
+export async function fetchMyVocabulary(): Promise<VocabularyDeckResponse> {
+  return apiFetch<VocabularyDeckResponse>('/practice/vocabulary', { method: 'GET' });
+}
+
+export async function createVocabularyCard(payload: {
+  front_de: string;
+  back_de: string;
+  explanation_uz?: string;
+  cefr_level?: string;
+}): Promise<VocabularyCard> {
+  return apiFetch<VocabularyCard>('/practice/vocabulary', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reviewVocabularyCard(
+  cardId: string,
+  known: boolean
+): Promise<VocabularyCard> {
+  return apiFetch<VocabularyCard>(`/practice/vocabulary/${cardId}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ known }),
+  });
+}
+
+export async function deleteVocabularyCard(cardId: string): Promise<void> {
+  await apiFetch<unknown>(`/practice/vocabulary/${cardId}`, { method: 'DELETE' });
+}
+
+export interface LearningSkillState {
+  id: string;
+  skill_key: string;
+  mastery_score: number;
+  practice_count: number;
+  is_weak: boolean;
+}
+
+export interface LearningPlanItem {
+  id: string;
+  day_of_week: number;
+  skill_focus: string;
+  recommended_module: string;
+  title_uz: string;
+  description_uz: string;
+  estimated_minutes: number;
+  completed: boolean;
+}
+
+export interface LearningPlanData {
+  id: string;
+  user_id: string;
+  week_start_date: string;
+  target_cefr: string;
+  status: string;
+  items: LearningPlanItem[];
+}
+
+export interface LearningProgressData {
+  current_streak_days: number;
+  longest_streak_days: number;
+  total_sessions_completed: number;
+  personal_best_score: number;
+  delta_vs_previous: number;
+  comparison_mode: string;
+  weak_skills: LearningSkillState[];
+}
+
+export async function fetchCurrentWeeklyPlan(): Promise<LearningPlanData> {
+  return apiFetch<LearningPlanData>('/learning-plan/weekly', { method: 'GET' });
+}
+
+export async function regenerateWeeklyPlan(): Promise<LearningPlanData> {
+  return apiFetch<LearningPlanData>('/learning-plan/weekly', { method: 'POST' });
+}
+
+export async function toggleWeeklyPlanItem(itemId: string): Promise<LearningPlanItem> {
+  return apiFetch<LearningPlanItem>(`/learning-plan/items/${itemId}/toggle`, {
+    method: 'POST',
+  });
+}
+
+export async function addWeeklyPlanItem(payload: {
+  skill_focus: string;
+  recommended_module: string;
+  title_uz: string;
+  description_uz?: string;
+  estimated_minutes?: number;
+}): Promise<LearningPlanItem> {
+  return apiFetch<LearningPlanItem>('/learning-plan/items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchLearningProgress(): Promise<LearningProgressData> {
+  return apiFetch<LearningProgressData>('/learning-plan/progress', { method: 'GET' });
+}
+
+export async function submitObjectivePracticeResult(payload: {
+  module: 'lesen' | 'hoeren';
+  set_id: string;
+  title: string;
+  level: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+  correct_count: number;
+  total_questions: number;
+  locale?: string;
+}): Promise<{
+  result_id: string;
+  module: string;
+  score_total: number;
+  estimated_band: string;
+  saved: boolean;
+}> {
+  return apiFetch('/practice/objective-results', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function fetchPublicPlans(): Promise<BillingPlan[]> {
@@ -1143,8 +1497,12 @@ export async function fetchAdminUsers(q?: string): Promise<AdminUserRecord[]> {
       : [];
   return list.map((item) => {
     const u = (item ?? {}) as AnyObj;
-    const sub = (u.subscription && typeof u.subscription === 'object' ? u.subscription : null) as AnyObj | null;
-    const att = (u.last_attempt && typeof u.last_attempt === 'object' ? u.last_attempt : null) as AnyObj | null;
+    const sub = ((u.active_plan || u.subscription) && typeof (u.active_plan || u.subscription) === 'object'
+      ? (u.active_plan || u.subscription)
+      : null) as AnyObj | null;
+    const att = ((u.last_activity || u.last_attempt) && typeof (u.last_activity || u.last_attempt) === 'object'
+      ? (u.last_activity || u.last_attempt)
+      : null) as AnyObj | null;
     return {
       id: String(u.id ?? ''),
       full_name: typeof u.full_name === 'string' ? u.full_name : null,
@@ -1166,11 +1524,15 @@ export async function fetchAdminUsers(q?: string): Promise<AdminUserRecord[]> {
 
 export async function updateAdminUserPlan(
   userId: string,
-  planId: string
+  planId: string | null,
+  durationDays?: number
 ): Promise<AdminUserRecord> {
   return apiFetch<AdminUserRecord>(`/admin/users/${encodeURIComponent(userId)}/plan`, {
     method: 'PATCH',
-    body: JSON.stringify({ plan_id: planId }),
+    body: JSON.stringify({
+      plan_id: planId,
+      ...(durationDays ? { duration_days: durationDays } : {}),
+    }),
   });
 }
 
@@ -1269,24 +1631,122 @@ export async function updateAdminPlan(
 
 export async function fetchAdminTests(): Promise<AdminTestItem[]> {
   const raw = await apiFetch<unknown>('/admin/tests', { method: 'GET' });
-  return Array.isArray(raw) ? (raw as AdminTestItem[]) : [];
+  if (!Array.isArray(raw)) return [];
+  const nowMs = Date.now();
+  return raw.map((row) => {
+    const r = row as Record<string, unknown>;
+    const pjson = (r.prompt_json as Record<string, unknown>) || {};
+    const modRaw = String(r.module_code || r.module || 'sprechen').toLowerCase();
+    const modNorm = (modRaw === 'hoeren' ? 'horen' : modRaw) as ExamModule;
+    const promptDe = String(
+      pjson.passageDe ||
+        pjson.audioScriptDe ||
+        pjson.promptDe ||
+        pjson.introDe ||
+        r.prompt_de ||
+        ''
+    );
+    const createdAt = typeof r.created_at === 'string' ? r.created_at : undefined;
+    const isNew = createdAt ? nowMs - new Date(createdAt).getTime() <= 7 * 86400 * 1000 : false;
+    return {
+      id: String(r.id || ''),
+      module: modNorm,
+      level: String(r.cefr_code || r.level || 'B1') as CefrLevel,
+      title: String(r.title || ''),
+      prompt_de: promptDe,
+      prompt_json: pjson,
+      status: (r.status === 'draft' ? 'draft' : 'published') as 'draft' | 'published',
+      created_at: createdAt,
+      is_new: isNew,
+    };
+  });
 }
 
 export async function createAdminTest(payload: AdminTestPayload): Promise<AdminTestItem> {
-  return apiFetch<AdminTestItem>('/admin/tests', {
+  const modRaw = String(payload.module || 'sprechen').toLowerCase();
+  const moduleCode = modRaw === 'horen' ? 'hoeren' : modRaw;
+  const promptJson =
+    payload.prompt_json && Object.keys(payload.prompt_json).length > 0
+      ? { ...payload.prompt_json, mock_pack: true }
+      : {
+          mock_pack: true,
+          ...(moduleCode === 'lesen'
+            ? { passageDe: payload.prompt_de }
+            : moduleCode === 'hoeren'
+              ? { audioScriptDe: payload.prompt_de, maxReplays: 2 }
+              : moduleCode === 'schreiben'
+                ? { promptDe: payload.prompt_de, leitpunkte: [] }
+                : { introDe: payload.prompt_de, leitpunkte: [] }),
+        };
+  const raw = await apiFetch<Record<string, unknown>>('/admin/tests', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      module_code: moduleCode,
+      cefr_code: payload.level,
+      title: payload.title,
+      prompt_json: promptJson,
+      status: payload.status || 'published',
+    }),
   });
+  return {
+    id: String(raw.id || ''),
+    module: (String(raw.module_code || moduleCode) === 'hoeren'
+      ? 'horen'
+      : String(raw.module_code || moduleCode)) as ExamModule,
+    level: String(raw.cefr_code || payload.level) as CefrLevel,
+    title: String(raw.title || payload.title),
+    prompt_de: payload.prompt_de,
+    prompt_json: (raw.prompt_json as Record<string, unknown>) || promptJson,
+    status: (raw.status === 'draft' ? 'draft' : 'published') as 'draft' | 'published',
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : undefined,
+    is_new: true,
+  };
 }
 
 export async function updateAdminTest(
   id: string,
   payload: Partial<AdminTestPayload>
 ): Promise<AdminTestItem> {
+  const body: Record<string, unknown> = {};
+  if (payload.title !== undefined) body.title = payload.title;
+  if (payload.status !== undefined) body.status = payload.status;
+  if (payload.prompt_json !== undefined) body.prompt_json = payload.prompt_json;
   return apiFetch<AdminTestItem>(`/admin/tests/${encodeURIComponent(id)}`, {
     method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function generateAdminMockAI(payload: {
+  module_code: 'lesen' | 'hoeren' | 'horen' | 'schreiben' | 'sprechen';
+  cefr_code: 'A2' | 'B1' | 'B2' | 'C1';
+  topic: string;
+  instructions?: string;
+}): Promise<GeneratedMockDraft> {
+  return apiFetch<GeneratedMockDraft>('/admin/tests/generate-ai', {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export async function announceAdminTest(taskId: string): Promise<BroadcastResult> {
+  return apiFetch<BroadcastResult>(`/admin/tests/${encodeURIComponent(taskId)}/announce`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchPublishedMocks(
+  moduleCode?: string,
+  cefrCode?: string
+): Promise<PublishedMockItem[]> {
+  const params = new URLSearchParams();
+  if (moduleCode) params.set('module_code', moduleCode);
+  if (cefrCode) params.set('cefr_code', cefrCode);
+  const qs = params.toString();
+  const raw = await apiFetch<unknown>(`/catalog/mock-items${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+  });
+  return Array.isArray(raw) ? (raw as PublishedMockItem[]) : [];
 }
 
 export async function fetchAdminLeads(): Promise<B2bDemoLead[]> {
@@ -1371,6 +1831,563 @@ export async function fetchAdminAuditLogs(): Promise<AdminAuditLog[]> {
       created_at: String(obj.created_at ?? ''),
     };
   });
+}
+
+// ── Admin Suite v2.0 Pro Types & APIs ────────────────────────────────────
+
+export interface AdminOverviewData {
+  today: {
+    signups: number;
+    signups_yesterday: number;
+    sessions: number;
+    sessions_yesterday: number;
+    payments: number;
+    payments_yesterday: number;
+    revenue_uzs: number;
+    revenue_yesterday_uzs: number;
+  };
+  totals: {
+    total_users: number;
+    total_sessions: number;
+    approved_payments: number;
+    total_revenue_uzs: number;
+    pending_receipts: number;
+  };
+  login_stats: {
+    today: number;
+    yesterday: number;
+    last_7d: number;
+    this_month: number;
+    prev_month: number;
+    last_30d: number;
+    total: number;
+    series: { date: string; new_users: number; returning_users: number; total: number }[];
+  };
+  trends: {
+    daily: { date: string; signups: number; sessions: number; revenue_uzs: number }[];
+    monthly: { date: string; signups: number; sessions: number; revenue_uzs: number }[];
+    yearly: { date: string; signups: number; sessions: number; revenue_uzs: number }[];
+  };
+  today_sessions: {
+    id: string;
+    started_at: string;
+    title: string;
+    module: string;
+    module_label: string;
+    user_name: string;
+    user_email: string;
+    model_label: string;
+    level: string;
+    status: string;
+    turns_or_score: string;
+    cost_uzs: number;
+  }[];
+}
+
+export interface AdminSessionCost {
+  live_audio_llm_usd: number;
+  tts_usd: number;
+  eval_usd: number;
+  total_usd: number;
+  total_uzs: number;
+  cost_per_min_uzs: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  is_real_telemetry?: boolean;
+}
+
+export interface AdminSessionRow {
+  id: string;
+  title: string;
+  module: string;
+  module_label: string;
+  level: string;
+  model_label: string;
+  status: string;
+  raw_status: string;
+  duration_sec: number;
+  turns_or_score: string;
+  started_at: string;
+  completed_at: string | null;
+  user_name: string;
+  user_email: string;
+  plan_name: string;
+  bonus_minutes: number;
+  cost: AdminSessionCost;
+}
+
+export interface AdminSessionsResponse {
+  kpis: {
+    total_sessions: number;
+    completed_count: number;
+    in_progress_count: number;
+    failed_count: number;
+    success_rate_pct: number;
+    total_cost_usd: number;
+    total_cost_uzs: number;
+    avg_cost_uzs: number;
+    total_minutes: number;
+    module_breakdown: Record<string, number>;
+  };
+  items: AdminSessionRow[];
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+export interface AdminSessionDetail {
+  id: string;
+  module: string;
+  module_label: string;
+  title: string;
+  level: string;
+  status: string;
+  model_label: string;
+  user_name: string;
+  user_email: string;
+  duration_sec: number;
+  started_at: string | null;
+  completed_at: string | null;
+  cost: AdminSessionCost;
+  transcript_preview: { role: string; text: string; note?: string | null }[];
+  metadata: Record<string, unknown>;
+}
+
+export interface AdminApiKeysResponse {
+  summary: {
+    active_providers: number;
+    total_providers: number;
+    total_requests: number;
+    total_errors: number;
+    total_cost_usd: number;
+    total_cost_uzs: number;
+    llm_model: string;
+    telegram_bot_configured: boolean;
+    telegram_bot_username: string;
+    admin_telegram_linked: boolean;
+  };
+  providers: {
+    id: string;
+    name: string;
+    role: string;
+    masked_key: string;
+    configured: boolean;
+    status: string;
+    tier_label: string;
+    rate_limits: string;
+    requests: number;
+    errors: number;
+    cost_usd: number;
+    cost_uzs: number;
+  }[];
+  model_usage: Record<string, { requests: number; errors: number; input_tokens: number; output_tokens: number; avg_latency_ms: number }>;
+  ai_controls: {
+    daily_budget_usd: number;
+    free_tier_kill_switch: boolean;
+    free_daily_limit: number;
+  };
+}
+
+export interface AdminUserV2 {
+  id: string;
+  full_name: string;
+  email: string | null;
+  phone: string | null;
+  telegram_id: string | null;
+  telegram_username: string | null;
+  roles: string[];
+  is_active: boolean;
+  is_internal: boolean;
+  bonus_minutes: number;
+  target_cefr_level: string;
+  target_exam_date: string | null;
+  created_at: string | null;
+  active_plan: {
+    plan_id: string;
+    code: string;
+    name: string;
+    tier: string;
+    status: string;
+    current_period_end: string;
+  } | null;
+  sessions_count: number;
+  last_activity: string | null;
+}
+
+export interface AdminUsersV2Response {
+  insights: {
+    total: number;
+    paid_count: number;
+    bonus_holders: number;
+    zero_bonus_count: number;
+    inactive_count: number;
+    tg_connected_count: number;
+    blocked_count: number;
+    conversion_pct: number;
+  };
+  items: AdminUserV2[];
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+export interface AdminInactiveUsersResponse {
+  kpis: {
+    total_inactive: number;
+    inactive_pct: number;
+    no_session_count: number;
+    incomplete_count: number;
+    error_count: number;
+    paywall_count: number;
+  };
+  blockers: { reason: string; count: number; pct: number }[];
+  items: {
+    id: string;
+    full_name: string;
+    email: string | null;
+    phone: string | null;
+    has_telegram: boolean;
+    telegram_username: string | null;
+    created_at: string | null;
+    segment: string;
+    attempts_started: number;
+    last_item: string;
+    blocker_reason: string;
+    bonus_minutes: number;
+  }[];
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
+export interface AdminFunnelResponse {
+  kpis: {
+    registered: number;
+    paid_users: number;
+    conversion_pct: number;
+    total_revenue_uzs: number;
+    payments_count: number;
+    avg_order_uzs: number;
+  };
+  steps: { label: string; count: number; pct: number }[];
+  providers: { provider: string; total_uzs: number }[];
+  recent_purchases: {
+    id: string;
+    user_name: string;
+    service: string;
+    amount_uzs: number;
+    provider: string;
+    created_at: string;
+  }[];
+  insights: string[];
+}
+
+export interface AdminCohortResponse {
+  granularity: string;
+  columns: string[];
+  kpis: {
+    d0_activation_pct: number;
+    aha_pct: number;
+    habit_pct: number;
+    median_ttfa_min: number;
+    avg_p1_retention_pct: number;
+  };
+  rows: {
+    label: string;
+    size: number;
+    retention: number[];
+    milestones: { registered: number; d0: number; d3: number; aha: number; habit: number; paid: number };
+  }[];
+}
+
+export interface AdminRetentionResponse {
+  kpis: {
+    overall_retention_pct: number;
+    returned_users: number;
+    today_active: number;
+    yesterday_active: number;
+    loyal_users: number;
+  };
+  frequency_buckets: { label: string; count: number }[];
+  daily_activity: {
+    date: string;
+    total_active: number;
+    new_active: number;
+    returning_active: number;
+    retention_pct: number;
+    sessions_count: number;
+  }[];
+  active_users: {
+    id: string;
+    full_name: string;
+    email: string;
+    plan_name: string;
+    is_paid: boolean;
+    total_active_days: number;
+    sessions_count: number;
+    created_at: string | null;
+    last_active_at: string | null;
+  }[];
+}
+
+export interface AdminSafetyResponse {
+  blocked_count: number;
+  total_events: number;
+  blocked_users: {
+    id: string;
+    full_name: string;
+    email: string | null;
+    phone: string | null;
+    telegram_username: string | null;
+    updated_at: string | null;
+  }[];
+  events: AdminAuditLog[];
+}
+
+export interface AdminHealthResponse {
+  status: string;
+  checked_at: string;
+  infrastructure: {
+    database: { status: string; latency_ms: number };
+    redis: { status: string; latency_ms: number };
+    disk: { used_pct: number; free_gb: number; total_gb: number };
+    celery_workers: number;
+  };
+  queues: Record<string, number>;
+  providers: { name: string; badge: string; active: boolean; detail: string }[];
+}
+
+export interface BroadcastCampaignRecord {
+  id: string;
+  actor_user_id: string;
+  actor_name: string;
+  channel: string;
+  segment: string;
+  title: string;
+  message: string;
+  link_url: string | null;
+  link_text: string | null;
+  targeted: number;
+  sent: number;
+  failed: number;
+  is_test: boolean;
+  created_at: string;
+}
+
+export interface WeeklyNewsRecord {
+  id: string;
+  actor_user_id: string;
+  title: string;
+  summary: string;
+  link_url: string | null;
+  link_text: string | null;
+  is_published: boolean;
+  created_at: string;
+}
+
+export async function updateAdminSelf(payload: {
+  full_name?: string;
+  email?: string;
+  phone?: string;
+}): Promise<{ id: string; full_name: string; email: string | null; phone: string | null }> {
+  return apiFetch('/admin/me', { method: 'PATCH', body: JSON.stringify(payload) });
+}
+
+export async function fetchAdminOverview(days = 30, includeInternal = false): Promise<AdminOverviewData> {
+  return apiFetch(`/admin/overview?days=${days}&include_internal=${includeInternal}`, { method: 'GET' });
+}
+
+export async function fetchAdminSessions(params: {
+  range_key?: string;
+  status?: string;
+  module?: string;
+  q?: string;
+  sort?: string;
+  include_internal?: boolean;
+  page?: number;
+  limit?: number;
+}): Promise<AdminSessionsResponse> {
+  const qs = new URLSearchParams();
+  if (params.range_key) qs.set('range_key', params.range_key);
+  if (params.status) qs.set('status', params.status);
+  if (params.module) qs.set('module', params.module);
+  if (params.q) qs.set('q', params.q);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.include_internal !== undefined) qs.set('include_internal', String(params.include_internal));
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  return apiFetch(`/admin/sessions?${qs.toString()}`, { method: 'GET' });
+}
+
+export async function fetchAdminSessionDetail(sessionId: string): Promise<AdminSessionDetail> {
+  return apiFetch(`/admin/sessions/${encodeURIComponent(sessionId)}`, { method: 'GET' });
+}
+
+export async function fetchAdminApiKeys(): Promise<AdminApiKeysResponse> {
+  return apiFetch('/admin/api-keys', { method: 'GET' });
+}
+
+export async function createTelegramAdminInvite(): Promise<{
+  invite_token: string;
+  expires_in: number;
+  command: string;
+}> {
+  return apiFetch('/admin/telegram-invite', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function fetchAdminUsersV2(params: {
+  q?: string;
+  tariff?: string;
+  balance?: string;
+  range_key?: string;
+  sort?: string;
+  include_internal?: boolean;
+  page?: number;
+  limit?: number;
+}): Promise<AdminUsersV2Response> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set('q', params.q);
+  if (params.tariff) qs.set('tariff', params.tariff);
+  if (params.balance) qs.set('balance', params.balance);
+  if (params.range_key) qs.set('range_key', params.range_key);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.include_internal !== undefined) qs.set('include_internal', String(params.include_internal));
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  return apiFetch(`/admin/users/v2?${qs.toString()}`, { method: 'GET' });
+}
+
+export async function createAdminUser(payload: {
+  full_name: string;
+  email?: string;
+  phone?: string;
+  role: string;
+  target_cefr_level?: string;
+  is_internal?: boolean;
+}): Promise<Record<string, unknown>> {
+  return apiFetch('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function updateAdminUser(
+  userId: string,
+  payload: {
+    full_name?: string;
+    email?: string;
+    phone?: string;
+    roles?: string[];
+    is_active?: boolean;
+    is_internal?: boolean;
+    target_cefr_level?: string;
+  }
+): Promise<Record<string, unknown>> {
+  return apiFetch(`/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adjustAdminUserBonus(
+  userId: string,
+  payload: { mode: 'add' | 'subtract'; minutes: number; amount_uzs?: number; note?: string }
+): Promise<{ user_id: string; bonus_minutes: number; before: number }> {
+  return apiFetch(`/admin/users/${encodeURIComponent(userId)}/bonus`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminInactiveUsers(params: {
+  range_key?: string;
+  segment?: string;
+  q?: string;
+  sort?: string;
+  page?: number;
+  limit?: number;
+}): Promise<AdminInactiveUsersResponse> {
+  const qs = new URLSearchParams();
+  if (params.range_key) qs.set('range_key', params.range_key);
+  if (params.segment) qs.set('segment', params.segment);
+  if (params.q) qs.set('q', params.q);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.limit) qs.set('limit', String(params.limit));
+  return apiFetch(`/admin/users/inactive?${qs.toString()}`, { method: 'GET' });
+}
+
+export async function fetchAdminFunnel(rangeKey = '30d', includeInternal = false): Promise<AdminFunnelResponse> {
+  return apiFetch(`/admin/analytics/funnel?range_key=${rangeKey}&include_internal=${includeInternal}`, { method: 'GET' });
+}
+
+export async function fetchAdminCohorts(
+  granularity: 'weekly' | 'monthly' = 'weekly',
+  periods = 8,
+  includeInternal = false
+): Promise<AdminCohortResponse> {
+  return apiFetch(`/admin/analytics/cohorts?granularity=${granularity}&periods=${periods}&include_internal=${includeInternal}`, { method: 'GET' });
+}
+
+export async function fetchAdminRetention(rangeKey = '7d', includeInternal = false): Promise<AdminRetentionResponse> {
+  return apiFetch(`/admin/analytics/retention?range_key=${rangeKey}&include_internal=${includeInternal}`, { method: 'GET' });
+}
+
+export async function fetchAdminSafety(): Promise<AdminSafetyResponse> {
+  return apiFetch('/admin/safety', { method: 'GET' });
+}
+
+export async function toggleAdminUserBlock(userId: string, isActive: boolean): Promise<{ user_id: string; is_active: boolean }> {
+  return apiFetch(`/admin/safety/users/${encodeURIComponent(userId)}/toggle-block`, {
+    method: 'POST',
+    body: JSON.stringify({ is_active: isActive }),
+  });
+}
+
+export async function fetchAdminHealth(): Promise<AdminHealthResponse> {
+  return apiFetch('/admin/health', { method: 'GET' });
+}
+
+export async function fetchAdminBroadcastReach(segment: string): Promise<{
+  total: number;
+  email_count: number;
+  telegram_count: number;
+}> {
+  return apiFetch(`/admin/broadcast/reach?segment=${encodeURIComponent(segment)}`, { method: 'GET' });
+}
+
+export async function sendAdminBroadcastV2(payload: {
+  segment: string;
+  channel: 'telegram' | 'email' | 'both';
+  title?: string;
+  message: string;
+  link_url?: string;
+  link_text?: string;
+  test_only?: boolean;
+}): Promise<BroadcastResult> {
+  return apiFetch('/admin/broadcast', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminBroadcastHistory(): Promise<BroadcastCampaignRecord[]> {
+  const raw = await apiFetch<unknown>('/admin/broadcast/history', { method: 'GET' });
+  return Array.isArray(raw) ? (raw as BroadcastCampaignRecord[]) : [];
+}
+
+export async function fetchAdminWeeklyNews(): Promise<WeeklyNewsRecord[]> {
+  const raw = await apiFetch<unknown>('/admin/weekly-news', { method: 'GET' });
+  return Array.isArray(raw) ? (raw as WeeklyNewsRecord[]) : [];
+}
+
+export async function createAdminWeeklyNews(payload: {
+  title: string;
+  summary: string;
+  link_url?: string;
+  link_text?: string;
+}): Promise<WeeklyNewsRecord> {
+  return apiFetch('/admin/weekly-news', { method: 'POST', body: JSON.stringify(payload) });
 }
 
 // ---------- Adaptive 5-Skill Placement Diagnostic (ADR-001) ----------
@@ -1631,7 +2648,7 @@ export async function recordPlacementAudioPlay(
 export async function fetchPlacementTrackAudioBlobUrl(sessionId: string, trackId: string): Promise<string> {
   const token = getStoredAccessToken();
   const res = await fetch(
-    `${API_BASE}/practice/placement/sessions/${encodeURIComponent(sessionId)}/tracks/${encodeURIComponent(trackId)}/audio`,
+    `${resolveApiBase()}/practice/placement/sessions/${encodeURIComponent(sessionId)}/tracks/${encodeURIComponent(trackId)}/audio`,
     {
       method: 'GET',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -1831,4 +2848,77 @@ export async function completeDailySpeakingSession(
       body: JSON.stringify(payload),
     }
   );
+}
+
+// ── Telegram Mini App Auth, Safe Linking & Cross-Platform STT ────────────
+
+export interface TelegramMiniAppAuthResult {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  session_id: string;
+  user: AuthUser;
+}
+
+export async function loginWithTelegramMiniApp(
+  initData: string,
+  linkCode?: string
+): Promise<TelegramMiniAppAuthResult> {
+  return apiFetch<TelegramMiniAppAuthResult>('/auth/telegram/miniapp', {
+    method: 'POST',
+    body: JSON.stringify({
+      init_data: initData,
+      link_code: linkCode || undefined,
+      device_name: 'Telegram Mini App',
+    }),
+  });
+}
+
+export async function requestTelegramLinkCode(): Promise<{
+  code: string;
+  expires_in_seconds: number;
+}> {
+  return apiFetch('/auth/telegram/link-code', { method: 'POST' });
+}
+
+export async function linkTelegramMiniApp(initData: string): Promise<AuthUser> {
+  return apiFetch<AuthUser>('/auth/telegram/miniapp/link', {
+    method: 'POST',
+    body: JSON.stringify({ init_data: initData }),
+  });
+}
+
+export async function transcribePracticeAudio(
+  audioBlob: Blob,
+  language = 'de'
+): Promise<{ transcript: string; mime_type: string; bytes: number }> {
+  const token = getStoredAccessToken();
+  const ext = audioBlob.type.includes('mp4')
+    ? 'mp4'
+    : audioBlob.type.includes('ogg')
+      ? 'ogg'
+      : audioBlob.type.includes('aac')
+        ? 'aac'
+        : 'webm';
+  const form = new FormData();
+  form.append('audio', audioBlob, `recording.${ext}`);
+  form.append('language', language);
+
+  const res = await fetch(`${resolveApiBase()}/practice/stt`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: form,
+  });
+  if (!res.ok) {
+    let message = 'Ovozni matnga o‘girib bo‘lmadi.';
+    try {
+      const errData = await res.json();
+      if (errData?.message) message = String(errData.message);
+    } catch {
+      // keep default message
+    }
+    throw new ApiError(res.status, message);
+  }
+  return res.json();
 }

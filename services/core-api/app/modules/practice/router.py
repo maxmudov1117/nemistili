@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 import httpx
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile, WebSocket
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,13 +20,21 @@ from app.modules.identity.models import User
 from app.modules.identity.schemas import VoiceTokenResponse
 from app.modules.learning_plan.service import LearningPlanService
 from app.modules.practice.daily_speaking_service import DailySpeakingService
+from app.modules.practice.live_ws import handle_daily_live_websocket
 from app.modules.practice.live_ai import (
     evaluate_schreiben_live,
     evaluate_sprechen_live,
     get_live_attempt_result,
     reply_sprechen_live,
+    transcribe_audio_bytes,
 )
 from app.modules.practice.placement_service import AdaptivePlacementService
+from app.modules.practice.vocabulary_service import (
+    create_custom_card,
+    delete_card,
+    review_card,
+    sync_and_list_vocabulary,
+)
 from app.modules.practice.schemas import (
     AttemptOut,
     AutoGradeSubmitRequest,
@@ -51,7 +59,10 @@ from app.modules.practice.schemas import (
     WritingSubmitRequest,
 )
 from app.modules.practice.service import PracticeService
-from app.modules.practice.tts_helper import synthesize_cached_german_tts
+from app.modules.practice.tts_helper import (
+    synthesize_cached_bilingual_tts,
+    synthesize_cached_german_tts,
+)
 
 router = APIRouter(prefix="/practice", tags=["Practice & Placement"])
 attempts_router = APIRouter(tags=["Practice & Placement"])
@@ -399,6 +410,141 @@ async def complete_daily_speaking_session(
     )
 
 
+@router.websocket("/daily-speaking/live-ws")
+async def daily_speaking_live_ws(
+    websocket: WebSocket,
+    session_id: uuid.UUID = Query(...),
+    token: str = Query(default=""),
+    locale: str = Query(default="uz", max_length=16),
+    db: AsyncSession = Depends(get_db),
+):
+    await handle_daily_live_websocket(
+        websocket,
+        session_id=session_id,
+        token=token,
+        locale=locale,
+        db=db,
+    )
+
+
+class VocabularyCreateRequest(BaseModel):
+    front_de: str = Field(..., min_length=1, max_length=500)
+    back_de: str = Field(..., min_length=1, max_length=500)
+    explanation_uz: str = Field(default="", max_length=500)
+    cefr_level: str = Field(default="B1", max_length=8)
+
+
+class VocabularyReviewRequest(BaseModel):
+    known: bool
+
+
+@router.get("/vocabulary")
+async def list_vocabulary(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await sync_and_list_vocabulary(db, user.id)
+
+
+@router.post("/vocabulary", status_code=201)
+async def create_vocabulary_item(
+    body: VocabularyCreateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await create_custom_card(
+        db,
+        user.id,
+        front_de=body.front_de,
+        back_de=body.back_de,
+        explanation_uz=body.explanation_uz,
+        cefr_level=body.cefr_level,
+    )
+
+
+@router.post("/vocabulary/{card_id}/review")
+async def review_vocabulary_item(
+    card_id: uuid.UUID,
+    body: VocabularyReviewRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await review_card(db, user.id, card_id, known=body.known)
+
+
+@router.delete("/vocabulary/{card_id}", status_code=204)
+async def delete_vocabulary_item(
+    card_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await delete_card(db, user.id, card_id)
+    return Response(status_code=204)
+
+
+class ObjectivePracticeResultRequest(BaseModel):
+    module: str = Field(..., pattern="^(lesen|hoeren)$")
+    set_id: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(..., min_length=1, max_length=255)
+    level: str = Field(default="B1", pattern="^(A1|A2|B1|B2|C1)$")
+    correct_count: int = Field(..., ge=0, le=50)
+    total_questions: int = Field(..., ge=1, le=50)
+    locale: str = Field(default="uz", max_length=16)
+
+
+@router.post("/objective-results", status_code=201)
+async def save_objective_practice_result(
+    body: ObjectivePracticeResultRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.modules.practice.models import LiveAttemptResult
+
+    score_total = round(min(100.0, (body.correct_count / body.total_questions) * 100.0), 1)
+    if score_total >= 80:
+        estimated_band = "B2"
+    elif score_total >= 60:
+        estimated_band = "B1"
+    elif score_total >= 40:
+        estimated_band = "A2"
+    else:
+        estimated_band = "A1"
+
+    result_id = f"{body.module}-{uuid.uuid4().hex[:10]}"
+    row = LiveAttemptResult(
+        user_id=user.id,
+        result_id=result_id,
+        module=body.module,
+        target_level=body.level,
+        locale=body.locale,
+        result_json={
+            "score_total": score_total,
+            "estimated_band": estimated_band,
+            "set_id": body.set_id,
+            "title": body.title,
+            "correct_count": body.correct_count,
+            "total_questions": body.total_questions,
+        },
+    )
+    db.add(row)
+    await db.flush()
+
+    weak_skills = [f"{body.module}: {body.title}"] if score_total < 70 else []
+    await LearningPlanService(db).record_skill_signals(
+        user_id=user.id,
+        weak_skills=weak_skills,
+        score_percent=score_total,
+    )
+
+    return {
+        "result_id": result_id,
+        "module": body.module,
+        "score_total": score_total,
+        "estimated_band": estimated_band,
+        "saved": True,
+    }
+
+
 @router.get("/dashboard")
 async def get_learner_dashboard(
     user: User = Depends(get_current_user),
@@ -436,6 +582,13 @@ async def evaluate_schreiben_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     uid, is_prem = await _resolve_optional_caller(authorization, db)
+    if uid is not None:
+        from app.modules.billing.quota import enforce_writing_quota
+        from app.modules.identity.service import IdentityService
+
+        caller = await IdentityService(db).get_user_by_id(uid)
+        if caller is not None:
+            await enforce_writing_quota(db, caller)
     return await evaluate_schreiben_live(
         db,
         prompt_id=body.prompt_id,
@@ -487,29 +640,67 @@ async def evaluate_sprechen_endpoint(
 
 @router.get("/tts")
 async def get_german_tts(
-    text: str = Query(..., min_length=1, max_length=600),
+    text: str = Query(..., min_length=1, max_length=900),
     tl: str = Query(default="de"),
+    voice: str | None = Query(default=None, max_length=16),
 ):
-    """Stream native German pronunciation audio (MP3) with S3/MinIO caching and Azure Neural TTS."""
+    """Stream German (MP3) or bilingual Uzbek/Russian+German (WAV via Gemini TTS) audio with S3 caching."""
     locale_norm = (tl or "de").strip().lower()
-    if locale_norm not in {"de", "de-de"}:
+    if locale_norm not in {"de", "de-de", "uz", "uz-uz", "ru", "ru-ru", "bilingual"}:
         raise AppError(
             code="UNSUPPORTED_TTS_LOCALE",
-            message="Faqat nemis tili (de / de-DE) audio sintezi qo'llab-quvvatlanadi.",
+            message="Faqat nemis tili (de / de-DE) yoki ikki tilli (bilingual / uz / ru) audio sintezi qo'llab-quvvatlanadi.",
             status_code=400,
         )
 
-    audio_bytes, cache_status, provider_name = await synthesize_cached_german_tts(
-        text, async_client_cls=httpx.AsyncClient
+    if locale_norm in {"de", "de-de"} and not voice:
+        audio_bytes, cache_status, provider_name = await synthesize_cached_german_tts(
+            text, async_client_cls=httpx.AsyncClient
+        )
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-TTS-Cache": cache_status,
+                "X-TTS-Provider": provider_name,
+            },
+        )
+
+    voice_gender = "female" if (voice or "").strip().lower() == "female" else "male"
+    audio_bytes, media_type, cache_status, provider_name = await synthesize_cached_bilingual_tts(
+        text,
+        voice_gender=voice_gender,
+        async_client_cls=httpx.AsyncClient,
     )
     return Response(
         content=audio_bytes,
-        media_type="audio/mpeg",
+        media_type=media_type,
         headers={
             "Cache-Control": "public, max-age=86400",
             "X-TTS-Cache": cache_status,
             "X-TTS-Provider": provider_name,
         },
+    )
+
+
+@router.post("/stt")
+async def speech_to_text(
+    audio: UploadFile = File(...),
+    language: str = Form(default="de"),
+    user: User = Depends(require_parental_consent_cleared),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cross-platform MediaRecorder STT endpoint (for Telegram WebView / iOS Safari)."""
+    audio_bytes = await audio.read()
+    is_premium = await BillingService(db).is_user_premium(user.id)
+    return await transcribe_audio_bytes(
+        audio_bytes,
+        audio.content_type,
+        language_hint=language,
+        db=db,
+        user_id=user.id,
+        is_premium=is_premium,
     )
 
 

@@ -5,19 +5,26 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.admin_cms.schemas import (
     AIControlsOut,
     AIControlsUpdateRequest,
+    AdminSelfUpdateRequest,
     AdminTestCreateRequest,
     AdminTestUpdateRequest,
+    AdminToggleBlockRequest,
+    AdminUserBonusRequest,
+    AdminUserCreateRequest,
     AdminUserPlanUpdateRequest,
+    AdminUserUpdateRequest,
     AuditLogOut,
     B2BLeadCreateRequest,
     B2BLeadOut,
     B2BLeadUpdateRequest,
+    BroadcastCampaignOut,
     BroadcastRequest,
     BroadcastResponse,
     ContentTransitionRequest,
@@ -26,8 +33,11 @@ from app.modules.admin_cms.schemas import (
     PromptCreateRequest,
     PromptOut,
     TelegramAdminInviteResponse,
+    WeeklyNewsCreateRequest,
+    WeeklyNewsOut,
 )
 from app.modules.admin_cms.service import AdminCMSService
+from app.modules.admin_cms.suite_service import AdminSuiteService
 from app.modules.assessment.schemas import AssessmentOut
 from app.modules.billing.schemas import ManualReceiptOut, PlanCreate, PlanOut, PlanUpdate, ReceiptReviewRequest
 from app.modules.catalog.schemas import RubricVersionOut, TaskVersionOut
@@ -180,7 +190,25 @@ async def update_admin_user_plan(
     db: AsyncSession = Depends(get_db),
 ):
     svc = AdminCMSService(db)
-    return await svc.update_user_plan_admin(auth.user.id, user_id, body.plan_id)
+    user = await svc.identity.get_user_by_id(user_id)
+    if not user:
+        from app.core.errors import AppError
+
+        raise AppError(code="USER_NOT_FOUND", message="User not found.", status_code=404)
+    sub = await svc.billing.assign_plan_to_user(user_id, body.plan_id, duration_days=body.duration_days)
+    await svc.record_audit(
+        actor_user_id=auth.user.id,
+        action="user.plan.update",
+        target_type="user",
+        target_id=str(user_id),
+        details={"plan_id": str(body.plan_id) if body.plan_id else None, "duration_days": body.duration_days},
+    )
+    return {
+        "user_id": str(user_id),
+        "plan_id": str(body.plan_id) if body.plan_id else None,
+        "subscription_status": sub.status if sub else "revoked",
+        "current_period_end": sub.current_period_end.isoformat() if sub else None,
+    }
 
 
 @router.get("/receipts", response_model=list[ManualReceiptOut])
@@ -330,6 +358,73 @@ async def create_admin_test(
     return created
 
 
+class MockGenerateAIRequest(BaseModel):
+    module_code: str = Field(..., pattern="^(lesen|hoeren|horen|schreiben|sprechen)$")
+    cefr_code: str = Field(default="B1", pattern="^(A2|B1|B2|C1)$")
+    topic: str = Field(..., min_length=2, max_length=200)
+    instructions: str = Field(default="", max_length=500)
+
+
+@router.post("/tests/generate-ai")
+async def generate_admin_test_ai(
+    body: MockGenerateAIRequest,
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR)),
+):
+    from app.modules.admin_cms.mock_generator import generate_mock_with_ai
+
+    return await generate_mock_with_ai(
+        module_code=body.module_code,
+        cefr_code=body.cefr_code,
+        topic=body.topic,
+        instructions=body.instructions,
+    )
+
+
+@router.post("/tests/{task_id}/announce", response_model=BroadcastResponse)
+async def announce_admin_test(
+    task_id: uuid.UUID,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.core.config import get_settings
+
+    svc = AdminCMSService(db)
+    bundle = await svc.catalog.get_task_bundle(task_id)
+    task = bundle["task"]
+    mod = bundle["module"]
+    lvl = bundle["level"]
+
+    app_url = (get_settings().APP_URL or "http://localhost:3000").rstrip("/")
+    if mod.code == "sprechen":
+        link_url = f"{app_url}/sprechen?mode=exam&level={lvl.cefr_code}"
+        mod_label = "Sprechen (Imtihon)"
+    elif mod.code == "schreiben":
+        link_url = f"{app_url}/schreiben"
+        mod_label = "Schreiben"
+    else:
+        link_url = f"{app_url}/practice"
+        mod_label = "Lesen" if mod.code == "lesen" else "Hören"
+
+    msg = (
+        f"YANGI MOCK TEST QO‘SHILDI!\n\n"
+        f"Bo‘lim: {mod_label} · {lvl.cefr_code}\n"
+        f"Mavzu: {task.title}\n\n"
+        f"Hozir kirib bilimingizni sinab ko‘ring!"
+    )
+    suite = AdminSuiteService(db)
+    return await suite.send_broadcast_v2(
+        auth.user,
+        BroadcastRequest(
+            segment="all",
+            channel="telegram",
+            title=f"Yangi {mod_label} {lvl.cefr_code}: {task.title}",
+            message=msg,
+            link_url=link_url,
+            link_text="Mockni boshlash",
+        ),
+    )
+
+
 @router.patch("/tests/{task_id}")
 async def update_admin_test(
     task_id: uuid.UUID,
@@ -387,8 +482,282 @@ async def send_admin_broadcast(
     auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
-    svc = AdminCMSService(db)
-    return await svc.send_telegram_broadcast(auth.user.id, body)
+    suite = AdminSuiteService(db)
+    return await suite.send_broadcast_v2(auth.user, body)
+
+
+# ── Admin Suite v2.0 Pro Endpoints ───────────────────────────────────────
+
+
+@router.patch("/me")
+async def update_admin_self_profile(
+    body: AdminSelfUpdateRequest,
+    auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.update_admin_self(auth.user.id, body)
+
+
+@router.get("/overview")
+async def get_admin_overview(
+    days: int = Query(default=30, ge=7, le=365),
+    include_internal: bool = Query(default=False),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_overview(days=days, include_internal=include_internal)
+
+
+@router.get("/sessions")
+async def list_admin_sessions(
+    range_key: str = Query(default="30d"),
+    status: str = Query(default="all"),
+    module: str = Query(default="all"),
+    q: str | None = Query(default=None),
+    sort: str = Query(default="newest"),
+    include_internal: bool = Query(default=False),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.list_sessions(
+        range_key=range_key,
+        status=status,
+        module=module,
+        q=q,
+        sort=sort,
+        include_internal=include_internal,
+        page=page,
+        limit=limit,
+    )
+
+
+@router.get("/sessions/{session_id}")
+async def get_admin_session_detail(
+    session_id: uuid.UUID,
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_session_detail(session_id)
+
+
+@router.get("/api-keys")
+async def get_admin_api_keys(
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_api_keys_overview()
+
+
+@router.get("/users/v2")
+async def list_admin_users_v2(
+    q: str | None = Query(default=None),
+    tariff: str = Query(default="all"),
+    balance: str = Query(default="all"),
+    range_key: str = Query(default="all"),
+    sort: str = Query(default="newest"),
+    include_internal: bool = Query(default=True),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.list_users_v2(
+        q=q,
+        tariff=tariff,
+        balance=balance,
+        range_key=range_key,
+        sort=sort,
+        include_internal=include_internal,
+        page=page,
+        limit=limit,
+    )
+
+
+@router.get("/users/inactive")
+async def list_admin_inactive_users(
+    range_key: str = Query(default="all"),
+    segment: str = Query(default="all"),
+    q: str | None = Query(default=None),
+    sort: str = Query(default="newest"),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.list_inactive_users(
+        range_key=range_key,
+        segment=segment,
+        q=q,
+        sort=sort,
+        page=page,
+        limit=limit,
+    )
+
+
+@router.post("/users", status_code=201)
+async def create_admin_user(
+    body: AdminUserCreateRequest,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.create_user_admin(auth.user.id, body)
+
+
+@router.patch("/users/{user_id}")
+async def update_admin_user(
+    user_id: uuid.UUID,
+    body: AdminUserUpdateRequest,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.update_user_admin(auth.user.id, user_id, body)
+
+
+@router.post("/users/{user_id}/bonus")
+async def adjust_admin_user_bonus(
+    user_id: uuid.UUID,
+    body: AdminUserBonusRequest,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.adjust_user_bonus(auth.user.id, user_id, body)
+
+
+@router.get("/analytics/funnel")
+async def get_admin_funnel_analytics(
+    range_key: str = Query(default="30d"),
+    include_internal: bool = Query(default=False),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_funnel_analytics(range_key=range_key, include_internal=include_internal)
+
+
+@router.get("/analytics/cohorts")
+async def get_admin_cohort_analytics(
+    granularity: str = Query(default="weekly"),
+    periods: int = Query(default=8, ge=4, le=12),
+    include_internal: bool = Query(default=False),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_cohort_analytics(
+        granularity=granularity, periods=periods, include_internal=include_internal
+    )
+
+
+@router.get("/analytics/retention")
+async def get_admin_retention_analytics(
+    range_key: str = Query(default="7d"),
+    include_internal: bool = Query(default=False),
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_retention_analytics(range_key=range_key, include_internal=include_internal)
+
+
+@router.get("/safety")
+async def get_admin_safety(
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_safety_overview()
+
+
+@router.post("/safety/users/{user_id}/toggle-block")
+async def toggle_admin_user_block(
+    user_id: uuid.UUID,
+    body: AdminToggleBlockRequest,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.toggle_user_block(auth.user.id, user_id, body.is_active)
+
+
+@router.get("/health")
+async def get_admin_system_health(
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_system_health()
+
+
+@router.get("/broadcast/reach")
+async def get_admin_broadcast_reach(
+    segment: str = Query(default="all"),
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return await suite.get_broadcast_reach(segment=segment)
+
+
+@router.get("/broadcast/history", response_model=list[BroadcastCampaignOut])
+async def list_admin_broadcast_history(
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.SUPPORT)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return [BroadcastCampaignOut.model_validate(c) for c in await suite.list_broadcast_history()]
+
+
+@router.get("/weekly-news", response_model=list[WeeklyNewsOut])
+async def list_admin_weekly_news(
+    _auth: AuthContext = Depends(
+        require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR, UserRole.SUPPORT)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return [WeeklyNewsOut.model_validate(n) for n in await suite.list_weekly_news()]
+
+
+@router.post("/weekly-news", response_model=WeeklyNewsOut, status_code=201)
+async def create_admin_weekly_news(
+    body: WeeklyNewsCreateRequest,
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.CONTENT_EDITOR)),
+    db: AsyncSession = Depends(get_db),
+):
+    suite = AdminSuiteService(db)
+    return WeeklyNewsOut.model_validate(await suite.create_weekly_news(auth.user.id, body))
 
 
 @router.get("/ai-controls", response_model=AIControlsOut)
@@ -419,6 +788,16 @@ async def send_exam_countdown_reminders(
 ):
     svc = AdminCMSService(db)
     return await svc.send_exam_countdown_reminders(auth.user.id)
+
+
+@router.post("/reminders/run")
+async def run_automated_reminders(
+    _auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.modules.notifications.reminders import run_all_scheduled_reminders
+
+    return await run_all_scheduled_reminders(db)
 
 
 @router.post("/telegram-invite", response_model=TelegramAdminInviteResponse, status_code=201)

@@ -100,3 +100,59 @@ async def test_placement_test_and_one_time_voice_token(client: AsyncClient, db_s
     assert res.status_code == 200
     assert res.json()["estimated_cefr"] == "B2"
     assert res.json()["disclaimer_uz"] == "Taxminiy baho, rasmiy imtihon natijasi emas."
+
+
+@pytest.mark.asyncio
+async def test_objective_lesen_hoeren_saves_to_dashboard_and_streak(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    _, token = await create_user_and_token(
+        db_session,
+        phone="+998905559901",
+        full_name="Objective Learner",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    r_lesen = await client.post(
+        "/v1/practice/objective-results",
+        json={
+            "module": "lesen",
+            "set_id": "lesen-b1-01",
+            "title": "Deutschlandticket im Alltag",
+            "level": "B1",
+            "correct_count": 3,
+            "total_questions": 3,
+        },
+        headers=headers,
+    )
+    assert r_lesen.status_code == 201
+    assert r_lesen.json()["score_total"] == 100.0
+    assert r_lesen.json()["estimated_band"] == "B2"
+
+    r_horen = await client.post(
+        "/v1/practice/objective-results",
+        json={
+            "module": "hoeren",
+            "set_id": "horen-b1-02",
+            "title": "Bahnhof Ansage",
+            "level": "B1",
+            "correct_count": 1,
+            "total_questions": 2,
+        },
+        headers=headers,
+    )
+    assert r_horen.status_code == 201
+    assert r_horen.json()["score_total"] == 50.0
+    assert r_horen.json()["estimated_band"] == "A2"
+
+    dash = await client.get("/v1/practice/dashboard", headers=headers)
+    assert dash.status_code == 200
+    mods = {a["module"] for a in dash.json()["recent_attempts"]}
+    assert "lesen" in mods
+    assert "hoeren" in mods
+
+    prog = await client.get("/v1/learning-plan/progress", headers=headers)
+    assert prog.status_code == 200
+    assert prog.json()["current_streak_days"] >= 1
+    assert prog.json()["total_sessions_completed"] >= 2

@@ -84,6 +84,8 @@ async def test_daily_speaking_8_personas_full_conversation_and_dashboard_sync(
         "lukas-startup",
         "herr-schneider",
         "jonas-debate",
+        "anna-baeckerei",
+        "tim-nachbar",
     ]
     for p in overview["personas"]:
         assert len(p["missions"]) == 2
@@ -263,3 +265,183 @@ async def test_daily_speaking_bilingual_modes_level_growth_and_vocab_bonus(
     )
     assert turn2_resp.status_code == 200
     assert turn2_resp.json()["used_vocab_words"].count("allerdings") == 1
+
+
+@pytest.mark.asyncio
+async def test_bilingual_tts_pcm_to_wav_and_endpoint(client: AsyncClient, monkeypatch):
+    import base64
+    from app.modules.practice import tts_helper
+
+    # 1. Verify _pcm24k_to_wav produces a valid 44-byte RIFF/WAVE header + payload
+    raw_pcm = b"\x00\x00" * 120
+    wav = tts_helper._pcm24k_to_wav(raw_pcm, sample_rate=24000)
+    assert wav[:4] == b"RIFF"
+    assert wav[8:12] == b"WAVE"
+    assert wav[36:40] == b"data"
+    assert len(wav) == 44 + len(raw_pcm)
+
+    # 2. Verify unsupported locale 'en' is still rejected
+    bad = await client.get("/v1/practice/tts", params={"text": "Hello", "tl": "en"})
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "UNSUPPORTED_TTS_LOCALE"
+
+    # 3. Mock Gemini TTS response + S3 storage and verify bilingual WAV endpoint
+    fake_store: dict[str, bytes] = {}
+
+    class FakeStorage:
+        def get_bytes(self, key: str):
+            return fake_store.get(key)
+
+        def upload_bytes(self, key: str, data: bytes, content_type: str = ""):
+            fake_store[key] = data
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                        "data": base64.b64encode(raw_pcm).decode("ascii"),
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, json: dict):
+            assert "gemini-2.5-flash-preview-tts" in url
+            assert json["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
+            return FakeResp()
+
+    monkeypatch.setattr(tts_helper, "StorageService", FakeStorage)
+    monkeypatch.setattr(tts_helper.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(
+        tts_helper,
+        "get_settings",
+        lambda: type("S", (), {"GEMINI_API_KEY": "fake-key-for-test"})(),
+    )
+
+    resp = await client.get(
+        "/v1/practice/tts",
+        params={"text": "Salom! Wie geht es dir?", "tl": "bilingual", "voice": "female"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("audio/wav")
+    assert resp.headers["x-tts-provider"] == "gemini-tts"
+    assert resp.content[:4] == b"RIFF"
+
+    # Second identical request hits cache
+    resp2 = await client.get(
+        "/v1/practice/tts",
+        params={"text": "Salom! Wie geht es dir?", "tl": "bilingual", "voice": "female"},
+    )
+    assert resp2.status_code == 200
+    assert resp2.headers["x-tts-cache"] == "HIT"
+
+
+@pytest.mark.asyncio
+async def test_bilingual_live_ws_instruction_and_auth_guards(db_session: AsyncSession):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.modules.practice.daily_personas import get_mission, get_persona
+    from app.modules.practice.live_ws import build_bilingual_live_instruction, handle_daily_live_websocket
+
+    persona = get_persona("max-barista")
+    assert persona is not None
+    mission = get_mission(persona, "max-wrong-coffee")
+    instr = build_bilingual_live_instruction(
+        persona=persona,
+        mission=mission,
+        dialogue_mode="free_chat",
+        learner_level="B1",
+        target_reply_level="B2",
+        learner_name="Bekmurod Maxmudov",
+        locale="uz",
+    )
+    assert "Bekmurod" in instr
+    assert "Uzbek" in instr
+    assert "German" in instr
+    assert "B2" in instr
+
+    # Invalid JWT closes with 4401
+    ws_bad = MagicMock()
+    ws_bad.close = AsyncMock()
+    await handle_daily_live_websocket(
+        ws_bad,
+        session_id=uuid.uuid4(),
+        token="invalid-token",
+        locale="uz",
+        db=db_session,
+    )
+    ws_bad.close.assert_awaited_once()
+    assert ws_bad.close.call_args.kwargs["code"] == 4401
+
+    # Cross-user IDOR closes with 4403
+    from app.modules.practice.models import DailySpeakingSession
+
+    owner_id_str, _ = await create_user_and_token(db_session, phone="+998905559901", full_name="Owner")
+    _, att_token = await create_user_and_token(db_session, phone="+998905559902", full_name="Attacker")
+    sess = DailySpeakingSession(
+        user_id=uuid.UUID(owner_id_str),
+        persona_id="max-barista",
+        mission_id="max-wrong-coffee",
+    )
+    db_session.add(sess)
+    await db_session.flush()
+
+    ws_idor = MagicMock()
+    ws_idor.close = AsyncMock()
+    await handle_daily_live_websocket(
+        ws_idor,
+        session_id=sess.id,
+        token=att_token,
+        locale="uz",
+        db=db_session,
+    )
+    ws_idor.close.assert_awaited_once()
+    assert ws_idor.close.call_args.kwargs["code"] == 4403
+
+
+@pytest.mark.asyncio
+async def test_daily_speaking_super_admin_has_unlimited_sessions(
+    client: AsyncClient, db_session: AsyncSession
+):
+    from app.modules.identity.models import UserRole
+
+    _, admin_token = await create_user_and_token(
+        db_session,
+        phone="+998905559910",
+        full_name="Owner Admin",
+        roles=[UserRole.LEARNER, UserRole.SUPER_ADMIN],
+    )
+    headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # Verify super_admin can open 5 sessions/day (>3 free limit) cleanly
+    for pid in ("max-barista", "oma-helga", "jana-studentin", "lukas-startup", "dr-klein"):
+        r = await client.post(
+            "/v1/practice/daily-speaking/sessions",
+            json={"persona_id": pid, "force_new": True, "locale": "uz"},
+            headers=headers,
+        )
+        assert r.status_code == 201, f"Expected 201 for {pid}, got {r.status_code}: {r.text}"
+
+    ov = await client.get("/v1/practice/daily-speaking/personas?locale=uz", headers=headers)
+    assert ov.status_code == 200
+    assert ov.json()["is_premium"] is True

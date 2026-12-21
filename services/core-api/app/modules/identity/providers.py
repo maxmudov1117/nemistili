@@ -8,6 +8,7 @@ import json
 import os
 import time
 from typing import Any
+from urllib.parse import parse_qsl
 
 import httpx
 
@@ -69,6 +70,113 @@ def verify_telegram_login_hash(payload: dict[str, Any], bot_token: str | None = 
         "first_name": payload.get("first_name", ""),
         "last_name": payload.get("last_name") or "",
         "username": payload.get("username"),
+    }
+
+
+def verify_telegram_webapp_init_data(init_data: str, bot_token: str | None = None) -> dict[str, Any]:
+    """Verify Telegram Mini App `window.Telegram.WebApp.initData` via HMAC-SHA256.
+
+    Specification: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+    1. Parse query string with `parse_qsl(..., keep_blank_values=True)`.
+    2. Extract and exclude `hash`.
+    3. Sort remaining key=value pairs alphabetically and join with `\\n`.
+    4. Compute `secret_key = HMAC-SHA256(key=b"WebAppData", msg=bot_token)`.
+    5. Compute `expected_hash = HMAC-SHA256(secret_key, data_check_string).hexdigest()`
+       and compare with `hmac.compare_digest`.
+    6. Strictly verify `auth_date` freshness (`TELEGRAM_INITDATA_MAX_AGE_SECONDS`).
+    7. Parse `user` JSON strictly from the verified `initData` string (never trust `initDataUnsafe`).
+    """
+    settings = get_settings()
+    token = (bot_token or settings.TELEGRAM_BOT_TOKEN or "").strip()
+    raw = (init_data or "").strip()
+    if not raw:
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Missing Telegram Mini App initData.",
+            status_code=401,
+        )
+    if not token:
+        raise AppError(
+            code="TELEGRAM_NOT_CONFIGURED",
+            message="Telegram bot token is not configured.",
+            status_code=503,
+        )
+
+    pairs = parse_qsl(raw, keep_blank_values=True)
+    data_map: dict[str, str] = {}
+    for k, v in pairs:
+        data_map[k] = v
+
+    received_hash = data_map.pop("hash", None)
+    if not received_hash:
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Missing hash in Telegram initData.",
+            status_code=401,
+        )
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(data_map.items()))
+    secret_key = hmac.new(b"WebAppData", token.encode("utf-8"), hashlib.sha256).digest()
+    expected_hash = hmac.new(
+        secret_key,
+        data_check_string.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected_hash, received_hash):
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Invalid Telegram Mini App signature.",
+            status_code=401,
+        )
+
+    try:
+        auth_date = int(data_map.get("auth_date", "0"))
+    except ValueError as exc:
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Invalid auth_date in Telegram initData.",
+            status_code=401,
+        ) from exc
+
+    now = int(time.time())
+    max_age = settings.TELEGRAM_INITDATA_MAX_AGE_SECONDS
+    if auth_date <= 0 or now - auth_date > max_age or auth_date > now + 60:
+        raise AppError(
+            code="TELEGRAM_INITDATA_EXPIRED",
+            message="Telegram Mini App session has expired. Please reopen the app.",
+            status_code=401,
+        )
+
+    raw_user = data_map.get("user")
+    if not raw_user:
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Missing user payload in Telegram initData.",
+            status_code=401,
+        )
+    try:
+        user_obj = json.loads(raw_user)
+    except ValueError as exc:
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Malformed user JSON in Telegram initData.",
+            status_code=401,
+        ) from exc
+
+    if not isinstance(user_obj, dict) or not user_obj.get("id"):
+        raise AppError(
+            code="TELEGRAM_INITDATA_INVALID",
+            message="Missing user id in Telegram initData.",
+            status_code=401,
+        )
+
+    return {
+        "telegram_id": str(user_obj["id"]),
+        "first_name": str(user_obj.get("first_name") or ""),
+        "last_name": str(user_obj.get("last_name") or ""),
+        "username": user_obj.get("username"),
+        "language_code": user_obj.get("language_code"),
     }
 
 
@@ -151,7 +259,7 @@ class SMSAdapter:
                     headers={"Authorization": f"Bearer {token}"},
                     data={
                         "mobile_phone": phone.lstrip("+"),
-                        "message": f"Sprachwerk tasdiqlash kodi: {code}",
+                        "message": f"doycha tasdiqlash kodi: {code}",
                         "from": "4546",
                     },
                 )

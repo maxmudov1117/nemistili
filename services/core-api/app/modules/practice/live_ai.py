@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import re
 import time
@@ -30,6 +32,27 @@ LOCALE_LANGUAGE_MAP = {
     "ru": "Russian (Русский язык)",
     "de": "German (Deutsch)",
 }
+
+UZBEK_GRAMMAR_TERMINOLOGY_RULE = (
+    "CRITICAL UZBEK GRAMMAR TERMINOLOGY (use these exact terms, NEVER confuse cases): "
+    "Nominativ = bosh kelishik (kim? nima?); "
+    "Akkusativ = tushum kelishigi (kimni? nimani? qayerga?); "
+    "Dativ = jo‘nalish kelishigi (kimga? nimaga? qayerda?) — NEVER write 'o‘rin-payt kelishigi' for Dativ; "
+    "Genitiv = qaratqich kelishigi (kimning? nimaning?); "
+    "Possessivpronomen = egalik olmoshi (NEVER write 'olmosi')."
+)
+
+GERMAN_ERROR_AUDIT_CHECKLIST = (
+    "MANDATORY GERMAN ERROR AUDIT CHECKLIST (check every single sentence carefully before scoring): "
+    "1) Perfekt auxiliary verb ('haben' vs 'sein'): verbs of motion or change of state "
+    "(gehen, fahren, kommen, fliegen, laufen, bleiben, werden, aufstehen, einschlafen, passieren) MUST use 'sein' "
+    "(e.g., 'Ich bin gegangen/gefahren', NEVER 'Ich habe gegangen/gefahren'). "
+    "2) Subordinate clause word order (weil, obwohl, dass, wenn, während, bevor, damit): conjugated verb MUST go to the very end. "
+    "3) Inversion after adverbs at position 1 (dann, gestern, deshalb, trotzdem): verb stays in position 2. "
+    "4) Noun gender, articles, and contractions (e.g., 'das Wetter', 'das Kino' -> 'ins Kino', NEVER 'in die Kino' or 'der Wetter'). "
+    "5) Prepositions & case (e.g., 'mit' + Dativ Plural adds '-n': 'mit meinen Freunden', NEVER 'mit meine Freunde'). "
+    "6) Noun capitalization and adjective/plural endings ('viele Fotos', NEVER 'viel Fotos')."
+)
 
 VALID_ISSUE_TYPES = {"grammar", "vocabulary", "pronunciation", "coherence"}
 VALID_CEFR_LEVELS = {"A1", "A2", "B1", "B2", "C1"}
@@ -166,24 +189,46 @@ async def call_gemini_json(
     output_tokens = 0
 
     try:
-        try:
-            async with httpx.AsyncClient(timeout=45.0) as client:
-                resp = await client.post(
-                    url,
-                    headers={
-                        "x-goog-api-key": api_key,
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                )
-        except httpx.HTTPError as exc:
+        resp = None
+        last_http_exc: httpx.HTTPError | None = None
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    resp = await client.post(
+                        url,
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    )
+                if resp.status_code in {429, 503} and attempt == 0:
+                    logger.warning(
+                        "Gemini API transient status, retrying once",
+                        extra={"status_code": resp.status_code},
+                    )
+                    await asyncio.sleep(1.2)
+                    continue
+                break
+            except httpx.HTTPError as exc:
+                last_http_exc = exc
+                if attempt == 0:
+                    logger.warning(
+                        "Gemini API network error, retrying once",
+                        extra={"error": str(exc)},
+                    )
+                    await asyncio.sleep(1.2)
+                    continue
+                break
+
+        if resp is None:
             status_label = "error"
-            logger.error("Gemini API network error", extra={"error": str(exc)})
+            logger.error("Gemini API network error", extra={"error": str(last_http_exc)})
             raise AppError(
                 code="AI_PROVIDER_UNAVAILABLE",
                 message="Unable to reach Gemini AI service.",
                 status_code=502,
-            ) from exc
+            ) from last_http_exc
 
         if resp.status_code != 200:
             status_label = "error"
@@ -243,6 +288,55 @@ async def call_gemini_json(
                 )
             except Exception as log_exc:
                 logger.warning("Failed to persist AIRequestLog", extra={"error": str(log_exc)})
+
+
+_UZ_TYPO_FIXES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(egalik\s+)olmosi\b", re.IGNORECASE), r"\1olmoshi"),
+    (re.compile(r"\bolmosi\b"), "olmoshi"),
+    (re.compile(r"\bOlmosi\b"), "Olmoshi"),
+    (re.compile(r"Dativ\s*\(\s*o[‘'’]rin[- ]payt(?:\s+kelishigi)?\s*\)", re.IGNORECASE), "Dativ (jo‘nalish kelishigi)"),
+    (re.compile(r"o[‘'’]rin[- ]payt(?:\s+kelishigi)?\s*\(\s*Dativ\s*\)", re.IGNORECASE), "jo‘nalish kelishigi (Dativ)"),
+]
+
+
+def _sanitize_uzbek_grammar_text(text: str) -> str:
+    """Fix recurring LLM Uzbek terminology slips without touching German quotes."""
+    if not text:
+        return text
+    cleaned = text
+    for pat, repl in _UZ_TYPO_FIXES:
+        cleaned = pat.sub(repl, cleaned)
+    return cleaned
+
+
+def _compute_score_total(criteria: list[dict[str, Any]], fallback_raw: Any) -> int:
+    """Deterministically normalize scoreTotal from criteria sum so LLM arithmetic slips cannot skew grades."""
+    if criteria:
+        total_max = sum(int(c.get("maxScore") or 0) for c in criteria)
+        if total_max > 0:
+            earned = sum(int(c.get("score") or 0) for c in criteria)
+            return max(0, min(100, int(round((earned / total_max) * 100.0))))
+    return max(0, min(100, int(round(float(fallback_raw or 0)))))
+
+
+def _sanitize_eval_payload_uz(
+    criteria: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    next_steps: list[str],
+    locale: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    if not (locale or "uz").lower().startswith("uz"):
+        return criteria, evidence, next_steps
+    clean_criteria = [
+        {**c, "comment": _sanitize_uzbek_grammar_text(str(c.get("comment") or ""))}
+        for c in criteria
+    ]
+    clean_evidence = [
+        {**e, "explanation": _sanitize_uzbek_grammar_text(str(e.get("explanation") or ""))}
+        for e in evidence
+    ]
+    clean_steps = [_sanitize_uzbek_grammar_text(s) for s in next_steps]
+    return clean_criteria, clean_evidence, clean_steps
 
 
 def _normalize_band(value: Any, fallback: str = "B1") -> str:
@@ -362,11 +456,13 @@ async def evaluate_schreiben_live(
     words = [w for w in text.strip().split() if w]
     word_count = len(words)
 
+    uz_rule = f" {UZBEK_GRAMMAR_TERMINOLOGY_RULE}" if (locale or "uz").lower().startswith("uz") else ""
     system_prompt = (
         "You are an expert certified CEFR German writing (Schreiben) examiner. "
         "Grade the learner's German text strictly and fairly according to CEFR standards "
         "(without claiming official Goethe/telc/ÖSD certification). "
-        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}. "
+        f"{GERMAN_ERROR_AUDIT_CHECKLIST} "
+        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}.{uz_rule} "
         "Keep German quotes (quoteDe), corrections (correctionDe), and correctedTextDe in natural German. "
         "Return ONLY valid JSON matching the exact schema requested."
     )
@@ -475,9 +571,10 @@ Return a JSON object with this EXACT structure:
     ]
     criteria = _normalize_criteria(ai_data.get("criteria"), target_level, default_criteria_names)
     evidence = _normalize_evidence(ai_data.get("evidence"))
-    score_total = max(0, min(100, int(round(float(ai_data.get("scoreTotal") or 0)))))
+    score_total = _compute_score_total(criteria, ai_data.get("scoreTotal"))
     corrected_de = str(ai_data.get("correctedTextDe") or text.strip())
     next_steps = [str(s) for s in (ai_data.get("nextSteps") or []) if str(s).strip()]
+    criteria, evidence, next_steps = _sanitize_eval_payload_uz(criteria, evidence, next_steps, locale)
 
     result_id = f"schreiben-{uuid.uuid4().hex[:12]}"
     created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -644,11 +741,15 @@ async def evaluate_sprechen_live(
     transcript_block = "\n".join(formatted_turns)
     duration_sec = max(15, int(round(max_ts)) + 8)
 
+    uz_rule = f" {UZBEK_GRAMMAR_TERMINOLOGY_RULE}" if (locale or "uz").lower().startswith("uz") else ""
     system_prompt = (
         "You are an expert certified CEFR German speaking (Sprechen) examiner. "
-        "Grade the learner's real spoken turns strictly and fairly according to CEFR standards "
+        "Grade the learner's real spoken transcript strictly and fairly according to CEFR standards "
         "(without claiming official Goethe/telc/ÖSD certification). "
-        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}. "
+        "CRITICAL: You only received a TEXT transcript with NO audio recording. "
+        "NEVER grade, estimate, or invent a score for pronunciation or intonation (Aussprache & Intonation). "
+        f"{GERMAN_ERROR_AUDIT_CHECKLIST} "
+        f"Write ALL criterion comments, evidence explanations, and nextSteps in {lang_label}.{uz_rule} "
         "Keep quoteDe, correctionDe, and correctedTextDe in natural German. "
         "Use the actual timestamps from the transcript for tStart and tEnd in evidence items. "
         "Return ONLY valid JSON."
@@ -659,7 +760,7 @@ async def evaluate_sprechen_live(
 Transcript (with timestamps in seconds):
 {transcript_block}
 
-Return a JSON object with this EXACT structure:
+Return a JSON object with this EXACT structure (5 text-evaluable criteria totaling 100 points — do NOT include Aussprache & Intonation because no audio was provided):
 {{
   "estimatedBand": "e.g. B1.1, B1.2, A2.2, B2.1",
   "scoreTotal": <integer 0..100>,
@@ -669,45 +770,37 @@ Return a JSON object with this EXACT structure:
     {{
       "id": "CR-01",
       "nameDe": "Aufgabenerfüllung",
-      "score": <integer 0..16>,
-      "maxScore": 16,
+      "score": <integer 0..20>,
+      "maxScore": 20,
       "band": "A1|A2|B1|B2|C1",
       "comment": "<specific feedback in {lang_label}>"
     }},
     {{
       "id": "CR-02",
       "nameDe": "Kohärenz & Flüssigkeit",
-      "score": <integer 0..16>,
-      "maxScore": 16,
+      "score": <integer 0..20>,
+      "maxScore": 20,
       "band": "A1|A2|B1|B2|C1",
       "comment": "<specific feedback in {lang_label}>"
     }},
     {{
       "id": "CR-03",
       "nameDe": "Wortschatz",
-      "score": <integer 0..16>,
-      "maxScore": 16,
+      "score": <integer 0..20>,
+      "maxScore": 20,
       "band": "A1|A2|B1|B2|C1",
       "comment": "<specific feedback in {lang_label}>"
     }},
     {{
       "id": "CR-04",
       "nameDe": "Strukturen (Grammatik)",
-      "score": <integer 0..16>,
-      "maxScore": 16,
+      "score": <integer 0..20>,
+      "maxScore": 20,
       "band": "A1|A2|B1|B2|C1",
       "comment": "<specific feedback in {lang_label}>"
     }},
     {{
       "id": "CR-05",
-      "nameDe": "Aussprache & Intonation",
-      "score": <integer 0..16>,
-      "maxScore": 16,
-      "band": "A1|A2|B1|B2|C1",
-      "comment": "<specific feedback in {lang_label}>"
-    }},
-    {{
-      "id": "CR-06",
       "nameDe": "Interaktion",
       "score": <integer 0..20>,
       "maxScore": 20,
@@ -721,7 +814,7 @@ Return a JSON object with this EXACT structure:
       "tStart": <integer seconds matching the learner turn timestamp>,
       "tEnd": <integer seconds, tStart + 6>,
       "quoteDe": "<exact verbatim quote from the learner's spoken turn>",
-      "issueType": "grammar|vocabulary|pronunciation|coherence",
+      "issueType": "grammar|vocabulary|coherence",
       "correctionDe": "<corrected natural German spoken phrasing>",
       "explanation": "<clear explanation in {lang_label}>"
     }}
@@ -749,14 +842,14 @@ Return a JSON object with this EXACT structure:
         "Kohärenz & Flüssigkeit",
         "Wortschatz",
         "Strukturen (Grammatik)",
-        "Aussprache & Intonation",
         "Interaktion",
     ]
     criteria = _normalize_criteria(ai_data.get("criteria"), target_level, default_criteria_names)
     evidence = _normalize_evidence(ai_data.get("evidence"))
-    score_total = max(0, min(100, int(round(float(ai_data.get("scoreTotal") or 0)))))
+    score_total = _compute_score_total(criteria, ai_data.get("scoreTotal"))
     corrected_de = str(ai_data.get("correctedTextDe") or original_text_de)
     next_steps = [str(s) for s in (ai_data.get("nextSteps") or []) if str(s).strip()]
+    criteria, evidence, next_steps = _sanitize_eval_payload_uz(criteria, evidence, next_steps, locale)
 
     result_id = f"sprechen-{uuid.uuid4().hex[:12]}"
     created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -792,3 +885,155 @@ Return a JSON object with this EXACT structure:
         user_id=user_id,
     )
     return result
+
+
+ALLOWED_STT_MIME_TYPES = {
+    "audio/webm",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/m4a",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/ogg",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/aac",
+}
+MAX_STT_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def _normalize_audio_mime(raw_mime: str | None) -> str:
+    cleaned = (raw_mime or "").split(";", 1)[0].strip().lower()
+    if cleaned == "audio/x-m4a" or cleaned == "audio/m4a":
+        return "audio/mp4"
+    if cleaned == "audio/mp3":
+        return "audio/mpeg"
+    if cleaned == "audio/x-wav":
+        return "audio/wav"
+    return cleaned
+
+
+async def transcribe_audio_bytes(
+    audio_bytes: bytes,
+    mime_type: str | None,
+    *,
+    language_hint: str = "de",
+    db: AsyncSession | None = None,
+    user_id: uuid.UUID | None = None,
+    is_premium: bool = False,
+) -> dict[str, Any]:
+    """Transcribe short learner audio recorded via MediaRecorder using Gemini multimodal STT."""
+    if not audio_bytes:
+        raise AppError(code="STT_EMPTY_AUDIO", message="Audio fayl bo'sh.", status_code=400)
+    if len(audio_bytes) > MAX_STT_AUDIO_BYTES:
+        raise AppError(
+            code="STT_AUDIO_TOO_LARGE",
+            message="Audio hajmi 10 MB dan oshmasligi kerak.",
+            status_code=413,
+        )
+
+    normalized_mime = _normalize_audio_mime(mime_type)
+    if normalized_mime not in ALLOWED_STT_MIME_TYPES:
+        raise AppError(
+            code="STT_UNSUPPORTED_FORMAT",
+            message=f"Qo'llab-quvvatlanmaydigan audio format: {normalized_mime or 'unknown'}.",
+            status_code=400,
+        )
+
+    settings = get_settings()
+    api_key = (settings.GEMINI_API_KEY or "").strip()
+    if not api_key:
+        raise AppError(
+            code="STT_UNAVAILABLE",
+            message="Ovozni matnga o'girish xizmati hozircha sozlanmagan.",
+            status_code=503,
+        )
+
+    await _enforce_ai_guardrails(
+        db,
+        user_id=user_id,
+        is_premium=is_premium,
+        skip_per_request_free_limit=True,
+    )
+
+    lang_note = (
+        "German (Deutsch), keeping exact German spelling and umlauts (ä, ö, ü, ß)"
+        if (language_hint or "de").lower().startswith("de")
+        else "the spoken language (German, Uzbek, or Russian)"
+    )
+    prompt = (
+        f"Transcribe this audio verbatim in {lang_note}. "
+        "Return ONLY the spoken text with zero commentary, labels, or markdown."
+    )
+
+    b64_audio = base64.b64encode(audio_bytes).decode("ascii")
+    model = (settings.GEMINI_LLM_MODEL or "gemini-2.5-flash").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                url,
+                params={"key": api_key},
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": prompt},
+                                {"inlineData": {"mimeType": normalized_mime, "data": b64_audio}},
+                            ]
+                        }
+                    ],
+                    "generationConfig": {"temperature": 0.0},
+                },
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Gemini STT request failed", extra={"error": type(exc).__name__})
+        raise AppError(
+            code="STT_PROVIDER_ERROR",
+            message="Ovozni tanishda tarmoq xatosi yuz berdi.",
+            status_code=502,
+        ) from exc
+
+    if resp.status_code != 200:
+        logger.warning("Gemini STT non-200 response", extra={"status_code": resp.status_code})
+        raise AppError(
+            code="STT_PROVIDER_ERROR",
+            message="Ovozni matnga o'girib bo'lmadi.",
+            status_code=502,
+        )
+
+    data = resp.json()
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    transcript = "".join(str(p.get("text") or "") for p in parts).strip()
+
+    usage = data.get("usageMetadata") or {}
+    in_tok = int(usage.get("promptTokenCount") or 0)
+    out_tok = int(usage.get("candidatesTokenCount") or 0)
+    latency_ms = int((time.monotonic() - t0) * 1000)
+
+    if db is not None and user_id is not None:
+        try:
+            await AnalyticsService(db).log_ai_request(
+                AIRequestLogCreate(
+                    user_id=user_id,
+                    module="sprechen",
+                    endpoint="stt",
+                    model=model,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    estimated_cost_tiyin=_estimate_cost_tiyin(in_tok, out_tok),
+                    latency_ms=latency_ms,
+                    status="success",
+                )
+            )
+        except Exception:
+            pass
+
+    return {
+        "transcript": transcript,
+        "mime_type": normalized_mime,
+        "bytes": len(audio_bytes),
+    }

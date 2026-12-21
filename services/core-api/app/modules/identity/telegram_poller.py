@@ -31,7 +31,7 @@ TELEGRAM_CODE_MAX_ATTEMPTS = 5
 TELEGRAM_CODE_LOCKOUT_SECONDS = 900  # 15 minutes lockout after 5 failed attempts
 TELEGRAM_ADMIN_ACTOR_UUID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 TELEGRAM_CONFIRMATION_MESSAGE = (
-    "Sprachwerk hisobingiz tasdiqlandi! Brauzerga qaytishingiz mumkin."
+    "doycha hisobingiz tasdiqlandi! Brauzerga qaytishingiz mumkin."
 )
 
 # In-memory TTL store keyed by 24-char login_token
@@ -319,15 +319,57 @@ async def _send_tg_message(
     bot_token: str,
     chat_id: int | str,
     text: str,
+    reply_markup: dict[str, Any] | None = None,
 ) -> None:
+    payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
     try:
         await http_client.post(
             f"https://api.telegram.org/bot{bot_token}/sendMessage",
-            json={"chat_id": chat_id, "text": text},
+            json=payload,
             timeout=10.0,
         )
     except Exception as exc:
         logger.warning("Telegram sendMessage failed", extra={"error": str(exc)})
+
+
+async def configure_telegram_menu_button(
+    bot_token: str,
+    miniapp_url: str,
+    button_text: str = "doycha",
+) -> dict[str, Any]:
+    """Configure Telegram Bot chat menu button to open the Mini App."""
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            f"https://api.telegram.org/bot{bot_token}/setChatMenuButton",
+            json={
+                "menu_button": {
+                    "type": "web_app",
+                    "text": button_text,
+                    "web_app": {"url": miniapp_url},
+                }
+            },
+        )
+        return resp.json()
+
+
+async def configure_telegram_webhook(
+    bot_token: str,
+    webhook_url: str,
+    secret_token: str,
+) -> dict[str, Any]:
+    """Configure Telegram Bot webhook with mandatory secret_token header validation."""
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            f"https://api.telegram.org/bot{bot_token}/setWebhook",
+            json={
+                "url": webhook_url,
+                "secret_token": secret_token,
+                "allowed_updates": ["message", "callback_query"],
+            },
+        )
+        return resp.json()
 
 
 async def _handle_callback_query(
@@ -525,7 +567,7 @@ async def process_telegram_update(
             billing_stats = await BillingService(session).get_revenue_and_subscription_stats()
 
         summary_msg = (
-            f"📊 Sprachwerk Statistika\n"
+            f"📊 doycha Statistika\n"
             f"👥 Jami foydalanuvchilar: {user_stats['total_users']}\n"
             f"🆕 Bugungi ro'yxatdan o'tganlar: {user_stats['new_users_today']}\n"
             f"⏳ Kutilayotgan cheklar: {billing_stats['pending_receipts']}\n"
@@ -535,12 +577,36 @@ async def process_telegram_update(
         await _send_tg_message(http_client, bot_token, chat_id, summary_msg)
         return True
 
-    # ── 3. /start or /code -> ALWAYS send 6-digit one-time login code ────
+    # ── 3. /start (welcome + Mini App) vs /start code | /code (Web OTP) ──
     if not (text.startswith("/start") or text.startswith("/code")):
         return False
 
     if not tg_user_id:
         return False
+
+    parts = text.split(maxsplit=1)
+    start_arg = parts[1].strip().lower() if len(parts) > 1 else ""
+    wants_web_code = text.startswith("/code") or start_arg.startswith("code") or start_arg.startswith("login_")
+
+    settings = get_settings()
+    miniapp_url = (settings.TELEGRAM_MINIAPP_URL or "").strip()
+    reply_markup: dict[str, Any] | None = None
+    if miniapp_url.startswith("https://"):
+        reply_markup = {
+            "inline_keyboard": [
+                [{"text": "doycha'ni ochish", "web_app": {"url": miniapp_url}}]
+            ]
+        }
+
+    if not wants_web_code:
+        welcome_msg = (
+            "Assalomu alaykum! 👋\n\n"
+            "doycha — AI bilan nemis tili (Goethe / telc A1–C1).\n"
+            "Pastdagi tugmani bosib ilovani oching — jonli gaplashish, Mock imtihonlar va haftalik reja shu yerda!\n\n"
+            "Sayt (brauzer) orqali kirish kodi kerak bo‘lsa: /code"
+        )
+        await _send_tg_message(http_client, bot_token, chat_id, welcome_msg, reply_markup=reply_markup)
+        return True
 
     first_name = from_user.get("first_name") or ""
     last_name = from_user.get("last_name") or ""
@@ -554,11 +620,11 @@ async def process_telegram_update(
         chat_id=chat_id,
     )
     code_msg = (
-        f"🔐 Sprachwerk kirish kodi: {code}\n\n"
+        f"🔐 doycha kirish kodi: {code}\n\n"
         f"Ushbu 6 xonali kodni saytdagi «Telegram orqali tasdiqlash» oynasiga kiriting.\n"
         f"Kod 5 daqiqa amal qiladi."
     )
-    await _send_tg_message(http_client, bot_token, chat_id, code_msg)
+    await _send_tg_message(http_client, bot_token, chat_id, code_msg, reply_markup=reply_markup)
     return True
 
 

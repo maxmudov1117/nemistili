@@ -91,6 +91,16 @@ class LearningPlanService:
         today = utcnow().date()
         week_start = today - timedelta(days=today.weekday())
 
+        # Archive any previous active plan for this week so regenerating stays clean
+        old_stmt = select(LearningPlan).where(
+            LearningPlan.user_id == user_id,
+            LearningPlan.week_start_date == week_start,
+            LearningPlan.status == "active",
+            LearningPlan.deleted_at.is_(None),
+        )
+        for old_plan in (await self.db.execute(old_stmt)).scalars().all():
+            old_plan.status = "archived"
+
         weak_stmt = (
             select(SkillState)
             .where(SkillState.user_id == user_id, SkillState.is_weak.is_(True))
@@ -143,6 +153,42 @@ class LearningPlanService:
             items=[PlanItemOut.model_validate(i) for i in items],
         )
 
+    async def get_or_create_current_weekly_plan(
+        self, user_id: uuid.UUID, target_cefr: str = "B1"
+    ) -> LearningPlanOut:
+        today = utcnow().date()
+        week_start = today - timedelta(days=today.weekday())
+
+        plan_stmt = (
+            select(LearningPlan)
+            .where(
+                LearningPlan.user_id == user_id,
+                LearningPlan.week_start_date == week_start,
+                LearningPlan.status == "active",
+                LearningPlan.deleted_at.is_(None),
+            )
+            .order_by(LearningPlan.created_at.desc())
+            .limit(1)
+        )
+        plan = (await self.db.execute(plan_stmt)).scalar_one_or_none()
+        if not plan:
+            return await self.generate_weekly_plan(user_id, target_cefr=target_cefr)
+
+        items_stmt = (
+            select(PlanItem)
+            .where(PlanItem.plan_id == plan.id, PlanItem.deleted_at.is_(None))
+            .order_by(PlanItem.day_of_week.asc())
+        )
+        items = list((await self.db.execute(items_stmt)).scalars().all())
+        return LearningPlanOut(
+            id=plan.id,
+            user_id=plan.user_id,
+            week_start_date=plan.week_start_date,
+            target_cefr=plan.target_cefr,
+            status=plan.status,
+            items=[PlanItemOut.model_validate(i) for i in items],
+        )
+
     async def mark_plan_item_completed(self, user_id: uuid.UUID, item_id: uuid.UUID) -> PlanItem:
         stmt = (
             select(PlanItem)
@@ -155,6 +201,67 @@ class LearningPlanService:
         item.completed = True
         await self.db.flush()
         return item
+
+    async def toggle_plan_item(self, user_id: uuid.UUID, item_id: uuid.UUID) -> PlanItem:
+        stmt = (
+            select(PlanItem)
+            .join(LearningPlan, PlanItem.plan_id == LearningPlan.id)
+            .where(PlanItem.id == item_id, LearningPlan.user_id == user_id)
+        )
+        item = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not item:
+            raise AppError(code="PLAN_ITEM_NOT_FOUND", message="Learning plan item not found.", status_code=404)
+        item.completed = not bool(item.completed)
+        await self.db.flush()
+        return item
+
+    async def add_item_to_current_weekly_plan(
+        self,
+        user_id: uuid.UUID,
+        *,
+        skill_focus: str,
+        recommended_module: str,
+        title_uz: str,
+        description_uz: str = "",
+        estimated_minutes: int = 20,
+        target_cefr: str = "B1",
+    ) -> PlanItemOut:
+        plan_out = await self.get_or_create_current_weekly_plan(user_id, target_cefr=target_cefr)
+        clean_skill = skill_focus.strip()[:255]
+        clean_mod = recommended_module.strip().lower()[:32] or "sprechen"
+        if clean_mod == "horen":
+            clean_mod = "hoeren"
+
+        existing_stmt = (
+            select(PlanItem)
+            .where(PlanItem.plan_id == plan_out.id, PlanItem.deleted_at.is_(None))
+            .order_by(PlanItem.day_of_week.asc())
+        )
+        existing_items = list((await self.db.execute(existing_stmt)).scalars().all())
+        for ex in existing_items:
+            if ex.skill_focus.strip().lower() == clean_skill.lower() and ex.recommended_module.lower() == clean_mod:
+                if ex.completed:
+                    ex.completed = False
+                    await self.db.flush()
+                return PlanItemOut.model_validate(ex)
+
+        next_day = min(7, len(existing_items) + 1)
+        new_item = PlanItem(
+            plan_id=plan_out.id,
+            day_of_week=next_day,
+            skill_focus=clean_skill,
+            recommended_module=clean_mod,
+            title_uz=title_uz.strip()[:255] or clean_skill,
+            description_uz=(
+                description_uz.strip()[:500]
+                or f"Mock natijasi asosida {clean_mod} modulida {estimated_minutes} daqiqalik maqsadli mashq."
+            ),
+            estimated_minutes=max(5, min(120, int(estimated_minutes))),
+            completed=False,
+        )
+        self.db.add(new_item)
+        await self.db.flush()
+        return PlanItemOut.model_validate(new_item)
 
     async def get_self_progress(self, user_id: uuid.UUID) -> SelfProgressOut:
         streak_stmt = select(LearnerStreak).where(LearnerStreak.user_id == user_id)

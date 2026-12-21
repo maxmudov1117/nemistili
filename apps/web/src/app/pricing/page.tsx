@@ -22,13 +22,13 @@ const FALLBACK_PLANS: BillingPlan[] = [
     billing_period: 'monthly',
     billing_period_days: 30,
     subtitle: 'Boshlash va platformani bepul sinash uchun',
-    speaking_minutes_limit: 1,
+    speaking_minutes_limit: 10,
     writing_checks_limit: 2,
     daily_ai_limit: 3,
     features: [
-      'Bepul CEFR daraja testi (B1/B2)',
-      'Kuniga 3 ta AI mashq',
-      'Sprechen & Schreiben namunaviy tahlili',
+      '10 daqiqa sinov Speaking (2 × 5 daq)',
+      '1 ta bepul Daraja testi (A1–B2)',
+      '2 ta Schreiben yozma AI tekshiruvi',
       'Asosiy xatolar bo‘yicha qisqa tavsiyalar',
     ],
     is_active: true,
@@ -41,13 +41,13 @@ const FALLBACK_PLANS: BillingPlan[] = [
     billing_period: 'monthly',
     billing_period_days: 30,
     subtitle: '1 oylik to‘liq imtihon tayyorgarligi',
-    speaking_minutes_limit: 20,
+    speaking_minutes_limit: 90,
     writing_checks_limit: 30,
     daily_ai_limit: null,
     features: [
-      'Barcha B1/B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
-      'Cheksiz kunlik mashqlar va 30 ta yozma AI tekshiruv',
-      'Real vaqtda AI suhbatdosh bilan Sprechen mashqi',
+      'Barcha A1–B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
+      '90 daqiqa jonli Speaking va 30 ta Schreiben tekshiruvi',
+      'Cheksiz Lesen, Hören va Daraja testlari',
       'Shaxsiy imtihon sanasi taymeri va tayyorgarlik rejasi',
     ],
     is_active: true,
@@ -62,14 +62,14 @@ const FALLBACK_PLANS: BillingPlan[] = [
     badge: '3 oy bittada · Chegirma',
     regular_price_uzs: 117000,
     subtitle: '3 oylik chegirmali paket — bittada arzonroq to‘lov',
-    speaking_minutes_limit: 60,
+    speaking_minutes_limit: 240,
     writing_checks_limit: 100,
     daily_ai_limit: null,
     features: [
-      'Standart tarifdagi barcha imkoniyatlar (90 kun davomida)',
-      'Bittada to‘lov — 3 oyga 18 000 so‘m tejaladi (33 000 so‘m/oy)',
-      'Kengaytirilgan Sprechen & Schreiben AI limiti',
-      'To‘liq B1/B2 imtihon mashqlari va progress tahlili',
+      '90 kun davomida jami 240 daqiqa jonli Speaking',
+      '100 ta Schreiben yozma AI tekshiruvi',
+      'Bittada to‘lov — 18 000 so‘m tejaladi (33 000 so‘m/oy)',
+      'To‘liq A1–B2 imtihon mashqlari va progress tahlili',
     ],
     is_active: true,
   },
@@ -186,99 +186,224 @@ export default function PricingPage() {
   };
 
   return (
-    <div className="container stack-lg" style={{ paddingTop: '2.25rem', paddingBottom: '3.5rem' }}>
-      <header className="row-between rule-b" style={{ paddingBottom: '1.25rem' }}>
+    <div className="container stack-lg" style={{ paddingTop: '2rem', paddingBottom: '3.5rem' }}>
+      {/* Promo Highlight Banner */}
+      <div
+        style={{
+          borderRadius: '20px',
+          padding: '1.1rem 1.4rem',
+          background: 'linear-gradient(90deg, #F59E0B 0%, #E11D48 52%, #7C3AED 100%)',
+          color: '#FFFFFF',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          boxShadow: '0 12px 28px rgba(225, 29, 72, 0.22)',
+        }}
+      >
         <div className="stack-xs">
-          <span className="kicker kicker-accent">{t.pricing.kicker}</span>
-          <h1 className="display-title">{t.pricing.title}</h1>
-          <p className="small muted">
-            Tarifni tanlang, ko‘rsatilgan kartaga o‘tkazma qiling va chekni yuklang — tarif
-            tasdiqlangach avtomatik faollashadi.
-          </p>
+          <span className="font-mono xs" style={{ fontWeight: 700, letterSpacing: '0.07em', opacity: 0.92 }}>
+            {t.pricing.kicker}
+          </span>
+          <strong style={{ fontSize: '1.05rem', fontWeight: 800 }}>
+            3 oylik Premium paketida bittada arzonroq to‘lov va cheksiz AI mashqlar
+          </strong>
         </div>
+        <span
+          className="font-mono xs"
+          style={{
+            padding: '0.35rem 0.85rem',
+            borderRadius: '999px',
+            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+            fontWeight: 700,
+          }}
+        >
+          Uzcard / Humo / Payme / Click
+        </span>
+      </div>
+
+      <header className="stack-xs" style={{ textAlign: 'center', alignItems: 'center' }}>
+        <h1 className="display-title">{t.pricing.title}</h1>
+        <p className="small muted" style={{ maxWidth: '58ch' }}>
+          Tarifni tanlang, ko‘rsatilgan kartaga o‘tkazma qiling va chekni yuklang — tarif
+          tasdiqlangach avtomatik faollashadi.
+        </p>
       </header>
 
-      {/* Active Plans Swiss Comparison Table */}
-      <section className="table-wrap surface rule-all" aria-label="Tariflar taqqoslash jadvali">
+      {/* Vibrant 3-Card Plan Selector (Exact DB prices, Zero Mismatch) */}
+      <section aria-label="Tariflar">
         {loadingInfo ? (
-          <div style={{ padding: '1.5rem' }} className="stack-sm">
-            <div className="skeleton" style={{ height: '24px', width: '40%' }} />
-            <div className="skeleton" style={{ height: '120px', width: '100%' }} />
+          <div className="sw-bento-grid-3">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="panel">
+                <div className="skeleton" style={{ height: '220px', width: '100%', borderRadius: '16px' }} />
+              </div>
+            ))}
           </div>
         ) : (
-          <table className="swiss-table">
-            <thead>
-              <tr>
-                <th>Tarif</th>
-                <th>Narx (UZS)</th>
-                <th>Sprechen limiti</th>
-                <th>Schreiben / Kunlik AI</th>
-                <th>Tanlash</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plans.map((plan) => {
-                const isSelected = plan.id === selectedPlan?.id;
-                const isQuarterly =
-                  plan.billing_period === 'quarterly' || (plan.billing_period_days ?? 30) >= 85;
-                return (
-                  <tr
-                    key={plan.id}
-                    style={{
-                      backgroundColor: isSelected ? 'var(--surface-alt)' : undefined,
-                    }}
-                  >
-                    <td>
-                      <div className="stack-xs">
-                        <div className="row-wrap" style={{ gap: '0.4rem', alignItems: 'center' }}>
-                          <span style={{ fontWeight: 600 }}>{plan.name}</span>
-                          {plan.badge && <span className="tag tag-accent">{plan.badge}</span>}
-                        </div>
-                        <span className="font-mono xs muted">{plan.code.toUpperCase()}</span>
-                      </div>
-                    </td>
-                    <td className="font-mono" style={{ fontWeight: 600 }}>
-                      {plan.price_uzs === 0
-                        ? '0 UZS'
-                        : isQuarterly
-                          ? `${formatCurrencyUZS(plan.price_uzs)} / 3 oy`
-                          : `${formatCurrencyUZS(plan.price_uzs)} ${t.pricing.perMonth}`}
-                    </td>
-                    <td className="small muted">
-                      {plan.speaking_minutes_limit != null
-                        ? `${plan.speaking_minutes_limit} daq / oy`
-                        : 'Cheksiz'}
-                    </td>
-                    <td className="small muted">
-                      {plan.writing_checks_limit != null
-                        ? `${plan.writing_checks_limit}× yozma`
-                        : 'To‘liq'}
-                      {plan.daily_ai_limit != null ? ` · ${plan.daily_ai_limit} AI/kun` : ''}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${
-                          isSelected
-                            ? plan.price_uzs > 0
-                              ? 'btn-primary'
-                              : 'btn-dark'
-                            : 'btn-outline'
-                        }`}
-                        onClick={() => {
-                          setSelectedPlanId(plan.id);
-                          setUploadSuccess(false);
-                          setUploadError('');
+          <div className="sw-bento-grid-3">
+            {plans.map((plan) => {
+              const isSelected = plan.id === selectedPlan?.id;
+              const isQuarterly =
+                plan.billing_period === 'quarterly' || (plan.billing_period_days ?? 30) >= 85;
+              const isVip = isQuarterly || plan.code.toLowerCase().includes('premium');
+              const isFree = plan.price_uzs === 0;
+
+              return (
+                <article
+                  key={plan.id}
+                  className="stack-md"
+                  style={{
+                    justifyContent: 'space-between',
+                    borderRadius: '24px',
+                    padding: '1.65rem',
+                    background: isVip
+                      ? 'linear-gradient(155deg, #0F172A 0%, #1E293B 100%)'
+                      : 'var(--surface)',
+                    color: isVip ? '#F8FAFC' : 'var(--ink)',
+                    border: isSelected
+                      ? `2.5px solid ${isVip ? '#FBBF24' : '#4F46E5'}`
+                      : isVip
+                        ? '2px solid rgba(251, 191, 36, 0.45)'
+                        : '1.5px solid var(--rule)',
+                    boxShadow: isVip
+                      ? '0 20px 44px rgba(15, 23, 42, 0.24)'
+                      : isSelected
+                        ? '0 14px 32px rgba(79, 70, 229, 0.16)'
+                        : 'var(--shadow-sm)',
+                  }}
+                >
+                  <div className="stack-sm">
+                    <div className="row-between" style={{ gap: '0.5rem', alignItems: 'center' }}>
+                      <span
+                        className="font-mono"
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          letterSpacing: '0.07em',
+                          color: isVip ? '#FBBF24' : 'var(--accent)',
+                          textTransform: 'uppercase',
                         }}
                       >
-                        {isSelected ? 'Tanlandi' : t.pricing.selectPlan}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        {plan.name}
+                      </span>
+                      {plan.badge && (
+                        <span
+                          className="tag font-mono"
+                          style={
+                            isVip
+                              ? {
+                                  backgroundColor: 'rgba(251, 191, 36, 0.18)',
+                                  borderColor: 'rgba(251, 191, 36, 0.45)',
+                                  color: '#FDE68A',
+                                }
+                              : undefined
+                          }
+                        >
+                          {plan.badge}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="row-wrap" style={{ alignItems: 'baseline', gap: '0.5rem' }}>
+                      <span className="font-mono" style={{ fontSize: '1.9rem', fontWeight: 800 }}>
+                        {isFree ? '0 UZS' : formatCurrencyUZS(plan.price_uzs)}
+                      </span>
+                      {plan.regular_price_uzs && plan.regular_price_uzs > plan.price_uzs && (
+                        <span
+                          className="font-mono xs"
+                          style={{
+                            textDecoration: 'line-through',
+                            color: isVip ? '#94A3B8' : 'var(--ink-muted)',
+                          }}
+                        >
+                          {formatCurrencyUZS(plan.regular_price_uzs)}
+                        </span>
+                      )}
+                    </div>
+
+                    <span className="xs" style={{ color: isVip ? '#CBD5E1' : 'var(--ink-muted)' }}>
+                      {isFree
+                        ? 'Bepul · muddatsiz'
+                        : isQuarterly
+                          ? '3 oylik paket (90 kun)'
+                          : `1 oylik obuna ${t.pricing.perMonth}`}
+                    </span>
+
+                    {plan.subtitle && (
+                      <p className="small" style={{ color: isVip ? '#E2E8F0' : 'var(--ink-muted)' }}>
+                        {plan.subtitle}
+                      </p>
+                    )}
+
+                    <div
+                      className="stack-xs"
+                      style={{
+                        paddingTop: '0.65rem',
+                        borderTop: `1px solid ${isVip ? 'rgba(148, 163, 184, 0.2)' : 'var(--rule)'}`,
+                      }}
+                    >
+                      {(plan.features && plan.features.length > 0
+                        ? plan.features
+                        : [
+                            plan.speaking_minutes_limit != null
+                              ? `${plan.speaking_minutes_limit} daq / oy Sprechen`
+                              : 'Cheksiz Sprechen mashqlari',
+                            plan.writing_checks_limit != null
+                              ? `${plan.writing_checks_limit}× yozma AI tekshiruv`
+                              : 'To‘liq Schreiben tekshiruv',
+                          ]
+                      ).map((feat) => (
+                        <span
+                          key={feat}
+                          className="small"
+                          style={{
+                            display: 'flex',
+                            gap: '0.45rem',
+                            color: isVip ? '#F1F5F9' : 'var(--ink)',
+                          }}
+                        >
+                          <strong style={{ color: isVip ? '#FBBF24' : '#059669' }}>✓</strong>
+                          <span>{feat}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn ${
+                      isSelected
+                        ? 'btn-primary'
+                        : isVip
+                          ? 'btn-dark'
+                          : 'btn-outline'
+                    }`}
+                    style={
+                      isVip
+                        ? {
+                            width: '100%',
+                            background: isSelected
+                              ? 'linear-gradient(135deg, #F59E0B 0%, #D97706 100%)'
+                              : 'rgba(251, 191, 36, 0.16)',
+                            color: isSelected ? '#0F172A' : '#FDE68A',
+                            borderColor: 'rgba(251, 191, 36, 0.5)',
+                          }
+                        : { width: '100%' }
+                    }
+                    onClick={() => {
+                      setSelectedPlanId(plan.id);
+                      setUploadSuccess(false);
+                      setUploadError('');
+                    }}
+                  >
+                    {isSelected ? '✓ Tanlandi' : t.pricing.selectPlan}
+                  </button>
+                </article>
+              );
+            })}
+          </div>
         )}
       </section>
 
@@ -449,8 +574,8 @@ export default function PricingPage() {
             <p className="small muted">Hozircha yuborilgan to‘lov cheklaringiz yo‘q.</p>
           </div>
         ) : (
-          <div className="table-wrap surface rule-all">
-            <table className="swiss-table">
+          <div className="table-wrap table-wrap-cards surface rule-all">
+            <table className="swiss-table swiss-table-cards">
               <thead>
                 <tr>
                   <th>Sana</th>
@@ -463,15 +588,15 @@ export default function PricingPage() {
               <tbody>
                 {myReceipts.map((rec) => (
                   <tr key={rec.id}>
-                    <td className="font-mono xs">{formatDateUz(rec.created_at)}</td>
-                    <td style={{ fontWeight: 500 }}>
+                    <td data-label="Sana" className="font-mono xs">{formatDateUz(rec.created_at)}</td>
+                    <td data-label="Tarif" style={{ fontWeight: 500 }}>
                       {rec.plan_name || rec.plan_code || rec.plan_id}
                     </td>
-                    <td className="font-mono small">{formatCurrencyUZS(rec.amount_uzs)}</td>
-                    <td className="xs muted">
+                    <td data-label="Summa" className="font-mono small">{formatCurrencyUZS(rec.amount_uzs)}</td>
+                    <td data-label="Izoh" className="xs muted td-stack">
                       {rec.admin_note ? `Admin: ${rec.admin_note}` : rec.note || '—'}
                     </td>
-                    <td>
+                    <td data-label="Holat">
                       <span
                         className={`tag font-mono ${
                           rec.status === 'approved'

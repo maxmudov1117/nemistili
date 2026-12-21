@@ -62,6 +62,10 @@ def _norm_ans(value: Any) -> str:
 
 
 def _score_to_band(score_pct: float, tier_hint: str = "B1") -> str:
+    if tier_hint == "A1":
+        if score_pct >= 60:
+            return "A1.2"
+        return "A1.1"
     if tier_hint == "A2":
         if score_pct >= 72:
             return "A2.2"
@@ -87,6 +91,10 @@ def _score_to_band(score_pct: float, tier_hint: str = "B1") -> str:
 
 
 def _compute_overall_subband(overall_pct: float, tier: str, insufficient_evidence: bool) -> str:
+    if tier == "A1":
+        if overall_pct < 55.0 or (overall_pct < 65.0 and insufficient_evidence):
+            return "A1.1"
+        return "A1.2"
     if tier == "A2":
         if overall_pct < 35.0 or (overall_pct < 42.0 and insufficient_evidence):
             return "A1.2"
@@ -140,6 +148,10 @@ class AdaptivePlacementService:
 
         for stale in active_sessions:
             stale.status = "abandoned"
+
+        from app.modules.billing.quota import enforce_placement_quota
+
+        await enforce_placement_quota(self.db, user)
 
         # Alternate variant A <-> B based on user's latest completed (or abandoned) session
         last_stmt = (
@@ -462,7 +474,11 @@ class AdaptivePlacementService:
                 s1_earned = float(l_data.get("earned_points", 0.0)) + float(sb_data.get("earned_points", 0.0))
                 s1_max = float(l_data.get("max_points", 0.0)) + float(sb_data.get("max_points", 0.0))
                 stage1_pct = (s1_earned / s1_max) * 100.0 if s1_max > 0 else 0.0
-                if stage1_pct < 45.0:
+                if stage1_pct < 30.0 or (
+                    (session.self_reported_goal or "").upper() == "A1" and stage1_pct < 50.0
+                ):
+                    session.adaptive_tier = "A1"
+                elif stage1_pct < 45.0:
                     session.adaptive_tier = "A2"
                 elif stage1_pct < 80.0:
                     session.adaptive_tier = "B1"

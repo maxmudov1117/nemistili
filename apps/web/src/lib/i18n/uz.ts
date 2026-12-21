@@ -2,7 +2,7 @@ import type { Dictionary } from './types';
 
 export const uz: Dictionary = {
   meta: {
-    siteName: 'SPRACHWERK',
+    siteName: 'doycha',
     tagline: 'Goethe va telc A1–C1 imtihonlariga tizimli tayyorgarlik',
   },
   nav: {
@@ -23,7 +23,7 @@ export const uz: Dictionary = {
   legal: {
     shortDisclaimer: 'Taxminiy baho — rasmiy imtihon natijasi emas.',
     fullNotice:
-      'Goethe/telc formati bo‘yicha tayyorgarlik — rasmiy tashkilotlar bilan bog‘liq emasmiz. Natija taxminiy baho hisoblanadi.',
+      'Goethe / telc / CEFR formati bo‘yicha tayyorgarlik — rasmiy tashkilotlar bilan bog‘liq emasmiz. Natija taxminiy baho hisoblanadi.',
     estimateLabel: 'TAXMINIY BAHO',
     notOfficial: 'Rasmiy sertifikat o‘rnini bosmaydi',
     privacy: 'Maxfiylik siyosati',
@@ -56,7 +56,7 @@ export const uz: Dictionary = {
       {
         partLabel: '1-qism',
         name: 'Sprechen',
-        format: 'Goethe / telc 1–3-qismlar (Suhbat va taqdimot)',
+        format: 'Goethe / telc / CEFR 1–3-qismlar (Suhbat va taqdimot)',
         duration: '12–15 daq',
         evalMethod: 'Jonli AI-imtihonchi va 6 ta baholash mezoni',
         href: '/sprechen',
@@ -99,13 +99,13 @@ export const uz: Dictionary = {
   },
   auth: {
     kicker: 'HISOBGA KIRISH',
-    title: 'Sprachwerk hisobingizga kiring',
+    title: 'doycha hisobingizga kiring',
     subtitle: 'Barcha yozma va og‘zaki natijalaringiz qurilmalar o‘rtasida xavfsiz saqlanadi.',
     tabOAuth: 'Google / Telegram',
     tabPhone: 'Telefon',
     googleBtn: 'Google orqali kirish',
     telegramBtn: 'Telegram orqali kirish',
-    telegramHint: 'Telegram ilovasida @testnemidbot orqali bir bosishda tasdiqlanadi.',
+    telegramHint: 'Telegram ilovasida @doychabot orqali bir bosishda tasdiqlanadi.',
     telegramWaitingTitle: 'Telegram ochildi',
     telegramWaitingDesc:
       'Telegram ochildi. Botda Start tugmasini bosing — sahifa avtomatik yangilanadi.',
@@ -261,9 +261,9 @@ export const uz: Dictionary = {
     needAtLeastOneTurn: 'Baholash uchun kamida bitta javob bering (ovozli yoki yozma).',
     examTopicLabel: 'Imtihon mavzusini tanlang',
     daily: {
-      tabDaily: '1 · Kunlik Gaplashish (8 Persona)',
+      tabDaily: '1 · Kunlik Gaplashish (10 Persona)',
       tabExam: '2 · Haqiqiy Imtihon (Mock)',
-      kicker: 'KUNLIK GAPLASHISH · 8 TA NEMIS XARAKTERI',
+      kicker: 'KUNLIK GAPLASHISH · 10 TA NEMIS XARAKTERI',
       title: 'Nemis personajlari bilan jonli suhbat va tezkor tahlil',
       subtitle:
         'O‘zingizga yoqqan xarakterni tanlang, 3 shartli kunlik missiyani bajaring — har bir gapingiz darrov tuzatiladi va ovozda o‘qib beriladi.',
@@ -305,7 +305,7 @@ export const uz: Dictionary = {
       modeGrammarTitle: 'Mavzu bo‘yicha suhbat',
       modeGrammarSub: 'Grammatika • Perfekt • Qoidalar',
       modeGrammarBadge: 'Batafsil tushuntirish & Mashq',
-      modeExamPrepTitle: 'telc / Goethe Tayyorgarlik',
+      modeExamPrepTitle: 'Goethe / telc / CEFR Tayyorgarlik',
       modeExamPrepSub: 'A2 • B1 • B2 • C1 og‘zaki mantiq',
       modeExamPrepBadge: 'Imtihon mantig‘i',
       backBtn: '← Orqaga',

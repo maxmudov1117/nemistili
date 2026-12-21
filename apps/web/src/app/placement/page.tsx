@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n/context';
+import { useTelegram } from '@/lib/telegram/context';
+import { useVoiceRecorder } from '@/lib/useVoiceRecorder';
 import {
   ApiError,
   createPlacementSession,
@@ -84,6 +86,7 @@ const STEP_INDEX: Record<PlacementSectionCode | 'result', number> = {
 export default function PlacementPage() {
   const router = useRouter();
   const { t, locale, formatDate } = useI18n();
+  const { isMiniApp } = useTelegram();
   const apiLocale = locale === 'ru' ? 'ru' : locale === 'de' ? 'de' : 'uz';
 
   const [loadingInit, setLoadingInit] = useState(true);
@@ -131,6 +134,19 @@ export default function PlacementPage() {
     Array<{ speaker: 'examiner' | 'learner'; text: string; timestamp_sec: number }>
   >([]);
   const [examinerBusy, setExaminerBusy] = useState(false);
+  const recorderTargetRef = useRef<'part_a' | 'part_b' | null>(null);
+  const placementSttRecorder = useVoiceRecorder({
+    language: 'de',
+    onTranscript: (text) => {
+      if (!text.trim()) return;
+      if (recorderTargetRef.current === 'part_a') {
+        setPartATranscript((prev) => `${prev} ${text}`.trim());
+      } else if (recorderTargetRef.current === 'part_b') {
+        setPartBDraft((prev) => `${prev} ${text}`.trim());
+      }
+    },
+    onError: (msg) => setErrorMsg(msg),
+  });
 
   // Result item review toggle
   const [showReview, setShowReview] = useState(false);
@@ -176,7 +192,10 @@ export default function PlacementPage() {
   useEffect(() => {
     let active = true;
     engineRef.current = new VoiceSessionEngine();
-    setSpeechSupported(getSpeechRecognitionCtor() !== null);
+    setSpeechSupported(
+      getSpeechRecognitionCtor() !== null ||
+        (typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia))
+    );
 
     (async () => {
       try {
@@ -387,6 +406,29 @@ export default function PlacementPage() {
   };
 
   const toggleRecording = async (target: 'part_a' | 'part_b') => {
+    const Ctor = getSpeechRecognitionCtor();
+    const useMediaRecorder = isMiniApp || !Ctor;
+
+    if (useMediaRecorder) {
+      if (placementSttRecorder.recording) {
+        setRecordingTarget(null);
+        setInterimSpeech('Ovoz matnga o‘girilmoqda...');
+        await placementSttRecorder.stopAndTranscribe();
+        setInterimSpeech('');
+        return;
+      }
+      stopRecording();
+      setErrorMsg('');
+      recorderTargetRef.current = target;
+      const started = await placementSttRecorder.startRecording();
+      if (started) {
+        setRecordingTarget(target);
+        setMicPermission('granted');
+        setInterimSpeech('Eshitilmoqda... (to‘xtatish uchun yana bosing)');
+      }
+      return;
+    }
+
     if (recordingTarget === target) {
       stopRecording();
       return;
@@ -403,7 +445,6 @@ export default function PlacementPage() {
     }
     if (micPermission === 'denied') return;
 
-    const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setSpeechSupported(false);
       return;
@@ -692,8 +733,8 @@ export default function PlacementPage() {
           {history.length > 0 && (
             <section className="panel stack-sm">
               <span className="kicker">{t.placement.historyTitle}</span>
-              <div style={{ overflowX: 'auto' }}>
-                <table className="table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <div className="table-wrap table-wrap-cards">
+                <table className="swiss-table swiss-table-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr className="font-mono xs muted" style={{ textAlign: 'left', borderBottom: '1px solid var(--rule)' }}>
                       <th style={{ padding: '0.5rem' }}>Sana</th>
@@ -706,19 +747,19 @@ export default function PlacementPage() {
                   <tbody>
                     {history.map((h) => (
                       <tr key={h.session_id} style={{ borderBottom: '1px solid var(--rule)' }}>
-                        <td className="font-mono small" style={{ padding: '0.5rem' }}>
+                        <td data-label="Sana" className="font-mono small" style={{ padding: '0.5rem' }}>
                           {h.completed_at ? formatDate(h.completed_at) : '—'}
                         </td>
-                        <td className="font-mono small" style={{ padding: '0.5rem' }}>
+                        <td data-label="Form / Track" className="font-mono small" style={{ padding: '0.5rem' }}>
                           {h.variant_code} · {h.adaptive_tier || 'B1'}
                         </td>
-                        <td className="font-mono small" style={{ padding: '0.5rem', fontWeight: 600 }}>
+                        <td data-label="CEFR" className="font-mono small" style={{ padding: '0.5rem', fontWeight: 600 }}>
                           {h.estimated_cefr || '—'}
                         </td>
-                        <td className="font-mono small" style={{ padding: '0.5rem' }}>
+                        <td data-label="Ball" className="font-mono small" style={{ padding: '0.5rem' }}>
                           {h.overall_percent}%
                         </td>
-                        <td className="font-mono xs" style={{ padding: '0.5rem' }}>
+                        <td data-label="Dual-Gate" className="font-mono xs" style={{ padding: '0.5rem' }}>
                           <span className="tag" style={{ borderColor: h.dual_gate_passed ? 'var(--ink)' : 'var(--accent)' }}>
                             {h.dual_gate_passed ? t.placement.gatePassed : t.placement.gateFailed}
                           </span>
@@ -895,7 +936,7 @@ export default function PlacementPage() {
                 ))}
               </div>
 
-              <div className="row-between">
+              <div className="row-between sw-mobile-sticky-bar">
                 <span className="font-mono xs muted">
                   {Object.keys(lesenAnswers).length} / 8
                 </span>
@@ -1005,7 +1046,7 @@ export default function PlacementPage() {
                 ))}
               </div>
 
-              <div className="row-between">
+              <div className="row-between sw-mobile-sticky-bar">
                 <span className="font-mono xs muted">{Object.keys(sbAnswers).length} / 8</span>
                 <button
                   type="button"
@@ -1126,7 +1167,7 @@ export default function PlacementPage() {
                 );
               })}
 
-              <div className="row-between">
+              <div className="row-between sw-mobile-sticky-bar">
                 <span className="font-mono xs muted">{Object.keys(hoerenAnswers).length} / 6</span>
                 <button
                   type="button"
@@ -1189,7 +1230,7 @@ export default function PlacementPage() {
                 />
               </div>
 
-              <div className="row-between">
+              <div className="row-between sw-mobile-sticky-bar">
                 <span className="font-mono xs muted">min {session.stage2.schreiben.min_words} Wörter</span>
                 <button
                   type="button"
@@ -1325,7 +1366,7 @@ export default function PlacementPage() {
                     type="text"
                     lang="de"
                     className="input"
-                    style={{ flex: 1, minWidth: '220px' }}
+                    style={{ flex: '1 1 220px', minWidth: 0 }}
                     value={partBDraft}
                     onChange={(e) => setPartBDraft(e.target.value)}
                     placeholder="Ich würde vorschlagen, dass wir..."
@@ -1345,7 +1386,7 @@ export default function PlacementPage() {
                 <p className="font-mono xs muted">{t.placement.textFallbackNotice}</p>
               )}
 
-              <div className="row-between">
+              <div className="row-between sw-mobile-sticky-bar">
                 <span className="font-mono xs muted">Part A + Part B</span>
                 <button
                   type="button"

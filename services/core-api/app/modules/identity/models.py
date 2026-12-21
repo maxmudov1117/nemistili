@@ -6,7 +6,7 @@ import enum
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, GUID, TimestampSoftDeleteMixin, UUIDPrimaryKeyMixin
@@ -48,6 +48,8 @@ class User(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
 
     roles: Mapped[list[str]] = mapped_column(JSON, default=lambda: [UserRole.LEARNER.value], nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    bonus_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # Admin/Support 2FA enforcement (TZ 9.1)
     two_factor_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

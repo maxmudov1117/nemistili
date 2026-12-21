@@ -31,6 +31,7 @@ from app.modules.identity.telegram_poller import (
     should_start_telegram_poller,
     telegram_polling_loop,
 )
+from app.modules.identity.telegram_webhook import router as telegram_webhook_router
 from app.modules.learning_plan.router import router as learning_plan_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.practice.router import attempts_router, router as practice_router
@@ -170,6 +171,7 @@ def create_app() -> FastAPI:
     # Mount all 10 modular monolith routers under /v1
     prefix = settings.API_V1_PREFIX
     app.include_router(identity_router, prefix=prefix)
+    app.include_router(telegram_webhook_router, prefix=prefix)
     app.include_router(catalog_router, prefix=prefix)
     app.include_router(practice_router, prefix=prefix)
     app.include_router(attempts_router, prefix=prefix)

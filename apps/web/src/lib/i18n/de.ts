@@ -2,7 +2,7 @@ import type { Dictionary } from './types';
 
 export const de: Dictionary = {
   meta: {
-    siteName: 'SPRACHWERK',
+    siteName: 'doycha',
     tagline: 'Systematische Goethe- & telc-Prüfungsvorbereitung A1–C1',
   },
   nav: {
@@ -23,7 +23,7 @@ export const de: Dictionary = {
   legal: {
     shortDisclaimer: 'Richtwert — kein offizielles Prüfungsergebnis.',
     fullNotice:
-      'Vorbereitung im Goethe/telc-Format — keine Verbindung zu offiziellen Prüfungsinstituten. Das Ergebnis ist eine unverbindliche Einschätzung.',
+      'Vorbereitung im Goethe- / telc- / CEFR-Format — keine Verbindung zu offiziellen Prüfungsinstituten. Das Ergebnis ist eine unverbindliche Einschätzung.',
     estimateLabel: 'RICHTWERT',
     notOfficial: 'Ersetzt kein offizielles Zertifikat',
     privacy: 'Datenschutz',
@@ -56,7 +56,7 @@ export const de: Dictionary = {
       {
         partLabel: 'Teil 1',
         name: 'Sprechen',
-        format: 'Goethe / telc Teil 1–3 (Gespräch & Vortrag)',
+        format: 'Goethe / telc / CEFR Teil 1–3 (Gespräch & Vortrag)',
         duration: '12–15 Min.',
         evalMethod: 'KI-Prüfungsleitung und 6 Bewertungskriterien',
         href: '/sprechen',
@@ -99,13 +99,13 @@ export const de: Dictionary = {
   },
   auth: {
     kicker: 'ANMELDUNG',
-    title: 'Bei Sprachwerk anmelden',
+    title: 'Bei doycha anmelden',
     subtitle: 'Alle mündlichen und schriftlichen Versuche werden geräteübergreifend gespeichert.',
     tabOAuth: 'Google / Telegram',
     tabPhone: 'Telefon',
     googleBtn: 'Mit Google anmelden',
     telegramBtn: 'Mit Telegram anmelden',
-    telegramHint: 'Ein-Klick-Bestätigung über @testnemidbot in Telegram.',
+    telegramHint: 'Ein-Klick-Bestätigung über @doychabot in Telegram.',
     telegramWaitingTitle: 'Telegram wurde geöffnet',
     telegramWaitingDesc:
       'Telegram wurde geöffnet. Tippen Sie im Bot auf Start — diese Seite aktualisiert sich automatisch.',
@@ -262,9 +262,9 @@ export const de: Dictionary = {
     needAtLeastOneTurn: 'Bitte geben Sie mindestens eine Antwort (mündlich oder schriftlich) ab.',
     examTopicLabel: 'Prüfungsthema wählen',
     daily: {
-      tabDaily: '1 · Täglich sprechen (8 Charaktere)',
+      tabDaily: '1 · Täglich sprechen (10 Charaktere)',
       tabExam: '2 · Echte Prüfung (Mock)',
-      kicker: 'TÄGLICH SPRECHEN · 8 DEUTSCHE CHARAKTERE',
+      kicker: 'TÄGLICH SPRECHEN · 10 DEUTSCHE CHARAKTERE',
       title: 'Lebendige Alltagsgespräche mit direkter Korrektur',
       subtitle:
         'Wählen Sie eine Gesprächsperson und meistern Sie 3 Missionsziele – jeder Satz wird sofort korrigiert und vorgelesen.',
@@ -306,7 +306,7 @@ export const de: Dictionary = {
       modeGrammarTitle: 'Thema & Grammatik',
       modeGrammarSub: 'Strukturen • Perfekt • Konnektoren',
       modeGrammarBadge: 'Erklärung & Training',
-      modeExamPrepTitle: 'telc / Goethe Training',
+      modeExamPrepTitle: 'Goethe / telc / CEFR Training',
       modeExamPrepSub: 'A2 • B1 • B2 • C1 Argumentation',
       modeExamPrepBadge: 'Prüfungslogik',
       backBtn: '← Zurück',

@@ -153,7 +153,7 @@ async def test_payload_strips_answer_keys_and_audio_scripts(client: AsyncClient,
 async def test_adaptive_branching_low_mid_high_and_variant_rotation(
     client: AsyncClient, db_session: AsyncSession
 ):
-    # 1. Low branch -> A2 tier -> A1.2 / A2.1
+    # 1. Low branch -> A1 tier -> A1.1
     _, t_low = await create_user_and_token(db_session, phone="+998904110004")
     h_low = {"Authorization": f"Bearer {t_low}"}
     s_low = (await client.post("/v1/practice/placement/sessions", json={}, headers=h_low)).json()
@@ -167,10 +167,10 @@ async def test_adaptive_branching_low_mid_high_and_variant_rotation(
             headers=h_low,
         )
     ).json()
-    assert after_sb_low["adaptive_tier"] == "A2"
+    assert after_sb_low["adaptive_tier"] == "A1"
     await client.post(
         f"/v1/practice/placement/sessions/{sid_low}/sections/hoeren",
-        json={"answers": _hoeren_answers(s_low["variant_code"], "A2", all_correct=False)},
+        json={"answers": _hoeren_answers(s_low["variant_code"], "A1", all_correct=False)},
         headers=h_low,
     )
     await client.post(
@@ -186,11 +186,11 @@ async def test_adaptive_branching_low_mid_high_and_variant_rotation(
         )
     ).json()
     assert final_low["status"] == "completed"
-    assert final_low["result"]["estimated_cefr"] == "A1.2"
+    assert final_low["result"]["estimated_cefr"] in {"A1.1", "A1.2"}
     assert final_low["result"]["dual_gate"]["dual_gate_passed"] is False
 
     # 2. High branch -> B2 tier -> B2.1/B2.2 + Variant rotation A -> B
-    _, t_high = await create_user_and_token(db_session, phone="+998904110005")
+    uid_high, t_high = await create_user_and_token(db_session, phone="+998904110005")
     h_high = {"Authorization": f"Bearer {t_high}"}
     s_high = (await client.post("/v1/practice/placement/sessions", json={"self_reported_goal": "B2"}, headers=h_high)).json()
     assert s_high["variant_code"] == "A"
@@ -282,6 +282,16 @@ async def test_adaptive_branching_low_mid_high_and_variant_rotation(
     assert res["estimated_cefr"] in {"B2.1", "B2.2"}
     assert res["dual_gate"]["dual_gate_passed"] is True
     assert "Taxminiy baho" in res["disclaimer_uz"]
+
+    # Upgrade user to Standart plan (paid users can retake placement tests with Variant rotation)
+    import uuid as _uuid
+    from sqlalchemy import select as _select
+    from app.modules.billing.models import Plan as _Plan
+    from app.modules.billing.service import BillingService as _BillingService
+
+    std_plan = (await db_session.execute(_select(_Plan).where(_Plan.code == "standart"))).scalar_one()
+    await _BillingService(db_session).assign_plan_to_user(_uuid.UUID(uid_high), std_plan.id)
+    await db_session.commit()
 
     # Second session rotates to Variant B
     s_second = (await client.post("/v1/practice/placement/sessions", json={"force_new": True}, headers=h_high)).json()

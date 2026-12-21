@@ -2,7 +2,7 @@ import type { Dictionary } from './types';
 
 export const ru: Dictionary = {
   meta: {
-    siteName: 'SPRACHWERK',
+    siteName: 'doycha',
     tagline: 'Системная подготовка к экзаменам Goethe и telc A1–C1',
   },
   nav: {
@@ -23,7 +23,7 @@ export const ru: Dictionary = {
   legal: {
     shortDisclaimer: 'Ориентировочная оценка — не официальный результат экзамена.',
     fullNotice:
-      'Подготовка в формате Goethe/telc — мы не аффилированы с официальными организациями. Результат является ориентировочной оценкой.',
+      'Подготовка в формате Goethe / telc / CEFR — мы не аффилированы с официальными организациями. Результат является ориентировочной оценкой.',
     estimateLabel: 'ОРИЕНТИРОВОЧНАЯ ОЦЕНКА',
     notOfficial: 'Не заменяет официальный сертификат',
     privacy: 'Политика конфиденциальности',
@@ -56,7 +56,7 @@ export const ru: Dictionary = {
       {
         partLabel: 'Часть 1',
         name: 'Sprechen',
-        format: 'Goethe / telc части 1–3 (Диалог и презентация)',
+        format: 'Goethe / telc / CEFR части 1–3 (Диалог и презентация)',
         duration: '12–15 мин',
         evalMethod: 'Живой AI-экзаменатор и 6 критериев оценки',
         href: '/sprechen',
@@ -99,13 +99,13 @@ export const ru: Dictionary = {
   },
   auth: {
     kicker: 'ВХОД В АККАУНТ',
-    title: 'Войдите в аккаунт Sprachwerk',
+    title: 'Войдите в аккаунт doycha',
     subtitle: 'Все письменные и устные попытки надёжно синхронизируются между устройствами.',
     tabOAuth: 'Google / Telegram',
     tabPhone: 'Телефон',
     googleBtn: 'Войти через Google',
     telegramBtn: 'Войти через Telegram',
-    telegramHint: 'Подтверждение в один клик через @testnemidbot в Telegram.',
+    telegramHint: 'Подтверждение в один клик через @doychabot в Telegram.',
     telegramWaitingTitle: 'Telegram открыт',
     telegramWaitingDesc:
       'Telegram открыт. Нажмите кнопку Start в боте — страница обновится автоматически.',
@@ -261,9 +261,9 @@ export const ru: Dictionary = {
     needAtLeastOneTurn: 'Дайте хотя бы один ответ (голосом или текстом) перед оценкой.',
     examTopicLabel: 'Выберите тему экзамена',
     daily: {
-      tabDaily: '1 · Живой разговор (8 персон)',
+      tabDaily: '1 · Живой разговор (10 персон)',
       tabExam: '2 · Настоящий экзамен (Mock)',
-      kicker: 'ЕЖЕДНЕВНЫЙ РАЗГОВОР · 8 ХАРАКТЕРОВ',
+      kicker: 'ЕЖЕДНЕВНЫЙ РАЗГОВОР · 10 ХАРАКТЕРОВ',
       title: 'Живая практика речи с мгновенным разбором ошибок',
       subtitle:
         'Выберите собеседника, выполните 3 мини-задачи миссии — каждая реплика сразу разбирается и озвучивается.',
@@ -305,7 +305,7 @@ export const ru: Dictionary = {
       modeGrammarTitle: 'Разговор по теме',
       modeGrammarSub: 'Грамматика • Perfekt • Правила',
       modeGrammarBadge: 'Подробный разбор и практика',
-      modeExamPrepTitle: 'Подготовка telc / Goethe',
+      modeExamPrepTitle: 'Подготовка Goethe / telc / CEFR',
       modeExamPrepSub: 'A2 • B1 • B2 • C1 устная логика',
       modeExamPrepBadge: 'Формат экзамена',
       backBtn: '← Назад',

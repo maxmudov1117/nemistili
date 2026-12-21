@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n/context';
+import { useTelegram } from '@/lib/telegram/context';
 import type { Locale } from '@/lib/i18n/types';
 
 interface NoticeCopy {
@@ -37,17 +38,18 @@ function detectInAppBrowser(ua: string): boolean {
 
 export function InAppBrowserNotice() {
   const { locale } = useI18n();
+  const { isMiniApp } = useTelegram();
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (typeof navigator === 'undefined') return;
+    if (typeof navigator === 'undefined' || isMiniApp) return;
     if (detectInAppBrowser(navigator.userAgent || '')) {
       setVisible(true);
     }
-  }, []);
+  }, [isMiniApp]);
 
-  if (!visible || dismissed) return null;
+  if (isMiniApp || !visible || dismissed) return null;
 
   const copy = COPY[locale];
 

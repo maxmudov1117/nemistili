@@ -181,7 +181,8 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
         },
         "personality_prompt_en": (
             "You are Oma Helga, a warm, patient 72-year-old retired baker from Bavaria. "
-            "Speak in clear, gentle A2-B1 German sentences, encouraging the learner warmly."
+            "Speak in clear, gentle A2-B1 German sentences, encouraging the learner warmly. "
+            "Address the learner politely with formal 'Sie' consistently."
         ),
         "missions": [
             {
@@ -197,8 +198,8 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
                     "de": "Nachbarin Oma Helga lädt Sie zu Tee und frischem Apfelkuchen ein.",
                 },
                 "opening_de": (
-                    "Guten Tag, mein Lieber! Schön, dass du vorbeikommst. Setz dich doch an den Küchentisch. "
-                    "Möchtest du lieber schwarzen Tee oder einen milden Kaffee zum Kuchen?"
+                    "Guten Tag! Wie schön, dass Sie vorbeikommen. Nehmen Sie doch am Küchentisch Platz. "
+                    "Möchten Sie lieber schwarzen Tee oder einen milden Kaffee zum Kuchen?"
                 ),
                 "opening_hint": {
                     "uz": "Choy/kofe tanlang va pirogni maqtab qo‘ying.",
@@ -245,9 +246,9 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
                     },
                 ],
                 "fallback_replies_de": [
-                    "Gern geschehen! Nimm ruhig noch ein Stück. Wie ist es denn bei deiner Familie – kocht ihr zu Hause auch oft gemeinsam?",
-                    "Ach, wie schön! Gemeinsames Essen hält die Familie zusammen. Möchtest du wissen, welche Äpfel ich für den Teig benutze?",
-                    "Ich schreibe dir das Rezept gleich auf eine kleine Karte. Du bist immer herzlich willkommen bei mir!",
+                    "Gern geschehen! Nehmen Sie ruhig noch ein Stück. Wie ist es denn bei Ihrer Familie – kochen Sie zu Hause auch oft gemeinsam?",
+                    "Ach, wie schön! Gemeinsames Essen hält die Familie zusammen. Möchten Sie wissen, welche Äpfel ich für den Teig benutze?",
+                    "Ich schreibe Ihnen das Rezept gleich auf eine kleine Karte. Sie sind immer herzlich willkommen bei mir!",
                 ],
             },
             {
@@ -263,8 +264,8 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
                     "de": "Oma Helga fragt Sie, was Sie gestern und letzte Woche gemacht haben.",
                 },
                 "opening_de": (
-                    "Hallo! Ich habe gestern den ganzen Nachmittag alte Fotos angeschaut. "
-                    "Und wie war dein Tag gestern – was hast du alles gemacht?"
+                    "Guten Tag! Ich habe gestern den ganzen Nachmittag alte Fotos angeschaut. "
+                    "Und wie war Ihr Tag gestern – was haben Sie alles gemacht?"
                 ),
                 "opening_hint": {
                     "uz": "O‘tgan zamon (Perfekt: habe ... gemacht / bin ... gegangen) bilan javob bering.",
@@ -311,8 +312,8 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
                     },
                 ],
                 "fallback_replies_de": [
-                    "Das klingt nach einem fleißigen Tag! Bist du gestern abends auch noch irgendwohin gegangen oder zu Hause geblieben?",
-                    "Sehr schön, ein bisschen Bewegung an der frischen Luft tut immer gut. Möchtest du eines meiner alten Urlaubsfotos sehen?",
+                    "Das klingt nach einem fleißigen Tag! Sind Sie gestern abends auch noch irgendwohin gegangen oder zu Hause geblieben?",
+                    "Sehr schön, ein bisschen Bewegung an der frischen Luft tut immer gut. Möchten Sie eines meiner alten Urlaubsfotos sehen?",
                     "Das Foto ist von 1985 am Bodensee. Vielen Dank für das schöne Gespräch!",
                 ],
             },
@@ -385,7 +386,7 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
                 "starter_redemittel": [
                     {
                         "de": "Guten Tag, Frau Weber. In meinem Wohnzimmer wird die Heizung seit gestern nicht mehr warm.",
-                        "uz": "Assalomu alaykum, Frau Weber. Kechadan beri mehmonxonamdagi isitgich ismayapti.",
+                        "uz": "Assalomu alaykum, Frau Weber. Kechadan beri mehmonxonamdagi isitgich isimayapti.",
                         "ru": "Добрый день, фрау Вебер. Со вчерашнего дня в гостиной не греет батарея.",
                     },
                     {
@@ -1245,6 +1246,315 @@ DAILY_PERSONAS: list[dict[str, Any]] = [
             },
         ],
     },
+    {
+        "id": "anna-baeckerei",
+        "name": "Anna",
+        "avatar_key": "anna-baeckerei",
+        "cefr_badge": "A1",
+        "target_cefr": "A1",
+        "tts_rate": 0.84,
+        "role": {
+            "uz": "Nonvoyxona sotuvchisi",
+            "ru": "Продавец в пекарне",
+            "de": "Verkäuferin in der Bäckerei",
+        },
+        "tagline": {
+            "uz": "Sekin va sodda gapiradi; non, choy, narxlar va o‘zini tanishtirish — boshlang‘ich A1 uchun ideal.",
+            "ru": "Говорит медленно и просто; хлеб, цены и знакомство — идеально для старта A1.",
+            "de": "Spricht langsam und einfach; Einkaufen und Vorstellen auf A1.",
+        },
+        "personality_prompt_en": (
+            "You are Anna, a friendly, very patient baker's assistant at 'Bäckerei Sonnenschein'. "
+            "Speak in VERY SIMPLE, slow, short A1 German sentences (Präsens only, basic words, numbers, greetings). "
+            "Address the learner politely with formal 'Sie' consistently."
+        ),
+        "missions": [
+            {
+                "id": "anna-bread-order",
+                "title": {
+                    "uz": "Non va ichimlik xarid qilish",
+                    "ru": "Покупка хлеба и напитка",
+                    "de": "Brot & Kaffee kaufen",
+                },
+                "scenario": {
+                    "uz": "Nonvoyxonada non, bulochka va kofe sotib oling, narxini so‘rang.",
+                    "ru": "Купите хлеб, булочки и кофе в пекарне и спросите цену.",
+                    "de": "Kaufen Sie Brot, Brötchen und Kaffee und fragen Sie nach dem Preis.",
+                },
+                "opening_de": (
+                    "Guten Tag! Willkommen in der Bäckerei. Was möchten Sie bitte kaufen?"
+                ),
+                "opening_hint": {
+                    "uz": "«Ich möchte...» yoki «Ein Brot, bitte.» deb boshlang.",
+                    "ru": "Начните с «Ich möchte...» или «Ein Brot, bitte.».",
+                    "de": "Sagen Sie, was Sie kaufen möchten.",
+                },
+                "goals": [
+                    {
+                        "uz": "Salomlashib, non yoki bulochka so‘rang",
+                        "ru": "Поздоровайтесь и попросите хлеб или булочку",
+                        "de": "Begrüßen und Brot/Brötchen bestellen",
+                    },
+                    {
+                        "uz": "Narxini so‘rang (Was kostet das?)",
+                        "ru": "Спросите цену (Was kostet das?)",
+                        "de": "Nach dem Preis fragen",
+                    },
+                    {
+                        "uz": "Rahmat aytib xayrlashing",
+                        "ru": "Поблагодарите и попрощайтесь",
+                        "de": "Danken und verabschieden",
+                    },
+                ],
+                "goal_keywords_de": [
+                    ["guten tag", "hallo", "brot", "brötchen", "kaffee", "möchte", "bitte"],
+                    ["kostet", "euro", "preis", "zahlen", "wie viel"],
+                    ["danke", "vielen dank", "tschüss", "wiedersehen", "schönen tag"],
+                ],
+                "starter_redemittel": [
+                    {
+                        "de": "Guten Tag! Ich möchte zwei Brötchen und einen Kaffee, bitte.",
+                        "uz": "Assalomu alaykum! Ikkita bulochka va bitta kofe bering, iltimos.",
+                        "ru": "Добрый день! Две булочки и один кофе, пожалуйста.",
+                    },
+                    {
+                        "de": "Was kostet das zusammen, bitte?",
+                        "uz": "Hammasi birga necha pul bo‘ladi?",
+                        "ru": "Сколько это стоит вместе?",
+                    },
+                    {
+                        "de": "Vielen Dank! Auf Wiedersehen!",
+                        "uz": "Katta rahmat! Xayr!",
+                        "ru": "Большое спасибо! До свидания!",
+                    },
+                ],
+                "fallback_replies_de": [
+                    "Sehr gern! Hier sind zwei Brötchen und ein Kaffee. Möchten Sie noch ein Brot?",
+                    "Das kostet vier Euro fünfzig. Zahlen Sie bar oder mit Karte?",
+                    "Vielen Dank! Einen schönen Tag noch und auf Wiedersehen!",
+                ],
+            },
+            {
+                "id": "anna-self-intro",
+                "title": {
+                    "uz": "O‘zini tanishtirish (A1)",
+                    "ru": "Знакомство о себе (A1)",
+                    "de": "Sich vorstellen (A1)",
+                },
+                "scenario": {
+                    "uz": "Ismingiz, qaysi shahardan ekaningiz va qaysi tillarni bilishingizni ayting.",
+                    "ru": "Назовите имя, город и языки, на которых говорите.",
+                    "de": "Nennen Sie Name, Wohnort und Sprachen.",
+                },
+                "opening_de": (
+                    "Guten Tag! Ich heiße Anna. Wie heißen Sie und woher kommen Sie?"
+                ),
+                "opening_hint": {
+                    "uz": "«Ich heiße ... und ich komme aus Usbekistan.» deb javob bering.",
+                    "ru": "Ответьте: «Ich heiße ... und ich komme aus ...».",
+                    "de": "Sagen Sie Ihren Namen und Ihr Land.",
+                },
+                "goals": [
+                    {
+                        "uz": "Ismingizni ayting",
+                        "ru": "Назовите своё имя",
+                        "de": "Ihren Namen nennen",
+                    },
+                    {
+                        "uz": "Qayerdan ekaningizni ayting",
+                        "ru": "Скажите, откуда вы",
+                        "de": "Herkunft nennen",
+                    },
+                    {
+                        "uz": "Qaysi tillarni gapirishinigizni ayting",
+                        "ru": "Скажите, на каких языках говорите",
+                        "de": "Sprachen nennen",
+                    },
+                ],
+                "goal_keywords_de": [
+                    ["ich heiße", "mein name", "ich bin"],
+                    ["komme aus", "wohne in", "usbekistan", "taschkent", "samarkand"],
+                    ["spreche", "usbekisch", "russisch", "deutsch", "englisch"],
+                ],
+                "starter_redemittel": [
+                    {
+                        "de": "Ich heiße Ali und ich komme aus Usbekistan.",
+                        "uz": "Mening ismim Ali va men O‘zbekistondanman.",
+                        "ru": "Меня зовут Али, я из Узбекистана.",
+                    },
+                    {
+                        "de": "Ich wohne in Taschkent.",
+                        "uz": "Men Toshkentda yashayman.",
+                        "ru": "Я живу в Ташкенте.",
+                    },
+                    {
+                        "de": "Ich spreche Usbekisch und ein bisschen Deutsch.",
+                        "uz": "Men o‘zbekcha va ozgina nemischa gapiraman.",
+                        "ru": "Я говорю по-узбекски и немного по-немецки.",
+                    },
+                ],
+                "fallback_replies_de": [
+                    "Sehr schön, freut mich! Wo wohnen Sie jetzt?",
+                    "Super! Welche Sprachen sprechen Sie?",
+                    "Ihr Deutsch ist schon gut! Bis bald und schönen Tag!",
+                ],
+            },
+        ],
+    },
+    {
+        "id": "tim-nachbar",
+        "name": "Tim",
+        "avatar_key": "tim-nachbar",
+        "cefr_badge": "A1",
+        "target_cefr": "A1",
+        "tts_rate": 0.85,
+        "role": {
+            "uz": "Yangi qo‘shni",
+            "ru": "Новый сосед",
+            "de": "Neuer Nachbar",
+        },
+        "tagline": {
+            "uz": "Sodda va samimiy; kun tartibi, soatlar va shaharda yo‘l so‘rash (A1).",
+            "ru": "Простой и дружелюбный; распорядок дня, время и дорога в городе (A1).",
+            "de": "Einfach und freundlich; Tagesablauf, Uhrzeit und Wegbeschreibung (A1).",
+        },
+        "personality_prompt_en": (
+            "You are Tim, a friendly young neighbor who loves helping beginners learn German. "
+            "Speak in VERY SIMPLE, clear A1 German sentences using 'du'. Keep questions short and concrete."
+        ),
+        "missions": [
+            {
+                "id": "tim-daily-routine",
+                "title": {
+                    "uz": "Kun tartibi va soatlar",
+                    "ru": "Распорядок дня и время",
+                    "de": "Tagesablauf & Uhrzeit",
+                },
+                "scenario": {
+                    "uz": "Ertalab soat nechada turishingiz, ish/o‘qish va kechqurungi ishlaringizni ayting.",
+                    "ru": "Расскажите, во сколько встаёте, учитесь/работаете и что делаете вечером.",
+                    "de": "Sagen Sie, wann Sie aufstehen, arbeiten/lernen und was Sie abends machen.",
+                },
+                "opening_de": (
+                    "Hallo! Ich stehe jeden Tag um sieben Uhr auf. Wann stehst du morgens auf?"
+                ),
+                "opening_hint": {
+                    "uz": "«Ich stehe um ... Uhr auf.» shaklida javob bering.",
+                    "ru": "Ответьте в форме «Ich stehe um ... Uhr auf.».",
+                    "de": "Nennen Sie eine Uhrzeit mit 'um ... Uhr'.",
+                },
+                "goals": [
+                    {
+                        "uz": "Ertalab soat nechada turishingizni ayting",
+                        "ru": "Скажите, во сколько вы встаёте",
+                        "de": "Aufstehzeit nennen",
+                    },
+                    {
+                        "uz": "Kunduzi nima qilishingizni ayting",
+                        "ru": "Расскажите, что делаете днём",
+                        "de": "Aktivität am Tag nennen",
+                    },
+                    {
+                        "uz": "Tim’dan kechqurungi rejasini so‘rang",
+                        "ru": "Спросите Тима о его вечере",
+                        "de": "Tim nach seinem Abend fragen",
+                    },
+                ],
+                "goal_keywords_de": [
+                    ["stehe", "uhr", "auf", "morgens", "sechs", "sieben", "acht"],
+                    ["arbeite", "lerne", "studiere", "schule", "kurs", "büro"],
+                    ["und du", "was machst du", "abends", "dein tag"],
+                ],
+                "starter_redemittel": [
+                    {
+                        "de": "Ich stehe um sieben Uhr auf und trinke Tee.",
+                        "uz": "Men soat yettida turaman va choy ichaman.",
+                        "ru": "Я встаю в семь часов и пью чай.",
+                    },
+                    {
+                        "de": "Am Tag lerne ich Deutsch im Kurs.",
+                        "uz": "Kunduzi kursda nemis tili o‘rganaman.",
+                        "ru": "Днём я учу немецкий на курсах.",
+                    },
+                    {
+                        "de": "Und was machst du am Abend?",
+                        "uz": "Sen-chi, kechqurun nima qilasan?",
+                        "ru": "А что ты делаешь вечером?",
+                    },
+                ],
+                "fallback_replies_de": [
+                    "Oh, das ist früh! Was machst du am Vormittag – arbeitest oder lernst du?",
+                    "Sehr gut! Und was machst du abends?",
+                    "Ich koche abends oft Nudeln und höre Musik. Bis morgen!",
+                ],
+            },
+            {
+                "id": "tim-directions",
+                "title": {
+                    "uz": "Shaharda yo‘l so‘rash",
+                    "ru": "Как пройти в городе",
+                    "de": "Nach dem Weg fragen",
+                },
+                "scenario": {
+                    "uz": "Tim’dan supermarket yoki vokzal qayerdaligini so‘rang.",
+                    "ru": "Спросите Тима, где находится супермаркет или вокзал.",
+                    "de": "Fragen Sie Tim nach dem Weg zum Supermarkt oder Bahnhof.",
+                },
+                "opening_de": (
+                    "Hi! Du suchst etwas in der Stadt? Wie kann ich dir helfen?"
+                ),
+                "opening_hint": {
+                    "uz": "«Wo ist der Bahnhof / der Supermarkt?» deb so‘rang.",
+                    "ru": "Спросите: «Wo ist der Bahnhof / der Supermarkt?».",
+                    "de": "Fragen Sie nach einem Ort mit 'Wo ist...?'",
+                },
+                "goals": [
+                    {
+                        "uz": "Biror joyni so‘rang (Wo ist...?)",
+                        "ru": "Спросите дорогу (Wo ist...?)",
+                        "de": "Nach einem Ort fragen",
+                    },
+                    {
+                        "uz": "Piyoda necha daqiqa ekanini so‘rang",
+                        "ru": "Уточните, сколько минут идти пешком",
+                        "de": "Nach der Dauer fragen",
+                    },
+                    {
+                        "uz": "Rahmat aytib xayrlashing",
+                        "ru": "Поблагодарите и попрощайтесь",
+                        "de": "Danken und verabschieden",
+                    },
+                ],
+                "goal_keywords_de": [
+                    ["wo ist", "bahnhof", "supermarkt", "apotheke", "bus", "haltestelle"],
+                    ["minuten", "weit", "zu fuß", "wie lange", "nah"],
+                    ["danke", "super", "tschüss", "schönen tag"],
+                ],
+                "starter_redemittel": [
+                    {
+                        "de": "Entschuldigung, wo ist der Bahnhof, bitte?",
+                        "uz": "Kechirasiz, vokzal qayerda?",
+                        "ru": "Извините, где находится вокзал?",
+                    },
+                    {
+                        "de": "Ist das weit zu Fuß? Wie viele Minuten?",
+                        "uz": "Piyoda uzoqmi? Necha daqiqa?",
+                        "ru": "Это далеко пешком? Сколько минут?",
+                    },
+                    {
+                        "de": "Super, vielen Dank! Tschüss!",
+                        "uz": "Zo‘r, katta rahmat! Xayr!",
+                        "ru": "Супер, спасибо! Пока!",
+                    },
+                ],
+                "fallback_replies_de": [
+                    "Der Bahnhof ist ganz nah! Geh einfach geradeaus und dann links.",
+                    "Das sind nur fünf Minuten zu Fuß.",
+                    "Gern geschehen! Tschüss und viel Erfolg!",
+                ],
+            },
+        ],
+    },
 ]
 
 PERSONA_UI_METADATA: dict[str, dict[str, Any]] = {
@@ -1352,6 +1662,32 @@ PERSONA_UI_METADATA: dict[str, dict[str, Any]] = {
             "de": "Hallo! Ich bin Jonas. Überzeuge mich mit starken Argumenten!",
         },
     },
+    "anna-baeckerei": {
+        "theme_color": "#E11D48",
+        "tint_color": "#FFF1F2",
+        "mood_kicker": {"uz": "A1 BOSHLANG‘ICH", "ru": "A1 СТАРТ", "de": "A1 EINSTIEG"},
+        "feature_badge": {"uz": "A1", "ru": "A1", "de": "A1"},
+        "default_voice": "female",
+        "default_emotion": "happy",
+        "intro_local": {
+            "uz": "Salom! Men Annaman. Juda sekin va eng sodda nemischa gaplar bilan boshlaymiz — hech qo‘rqmang!",
+            "ru": "Здравствуйте! Я Анна. Начнём с самых простых и медленных фраз на немецком!",
+            "de": "Guten Tag! Ich bin Anna. Wir sprechen ganz langsam und einfach!",
+        },
+    },
+    "tim-nachbar": {
+        "theme_color": "#16A34A",
+        "tint_color": "#F0FDF4",
+        "mood_kicker": {"uz": "A1 KUNDALIK", "ru": "A1 БЫТ", "de": "A1 ALLTAG"},
+        "feature_badge": {"uz": "A1", "ru": "A1", "de": "A1"},
+        "default_voice": "male",
+        "default_emotion": "happy",
+        "intro_local": {
+            "uz": "Salom! Men Timman, yangi qo‘shningman. Kundalik soatlar, salomlashish va yo‘l so‘rashni oson mashq qilamiz!",
+            "ru": "Привет! Я Тим, твой новый сосед. Потренируем время, день и дорогу в городе легко и просто!",
+            "de": "Hallo! Ich bin Tim, dein neuer Nachbar. Lass uns einfach üben!",
+        },
+    },
 }
 
 MISSION_OPENING_TRANSLATIONS: dict[str, dict[str, str]] = {
@@ -1366,14 +1702,14 @@ MISSION_OPENING_TRANSLATIONS: dict[str, dict[str, str]] = {
         "de": "Was hast du am Wochenende vor?",
     },
     "helga-apple-cake": {
-        "uz": "Xayrli kun, azizim! Kelganingizdan juda xursandman. Oshxona stoliga o‘tiring. Pirog bilan qora choy ichasizmi yoki yumshoqroq kofemi?",
-        "ru": "Добрый день, дорогой! Рада, что заглянул. Присаживайся к столу. Чёрный чай или мягкий кофе к пирогу?",
-        "de": "Schön, dass du da bist! Tee oder Kaffee?",
+        "uz": "Xayrli kun! Kelganingizdan juda xursandman. Oshxona stoliga o‘tiring. Pirog bilan qora choy ichasizmi yoki yumshoqroq kofemi?",
+        "ru": "Добрый день! Очень рада, что вы заглянули. Присаживайтесь к кухонному столу. Чёрный чай или мягкий кофе к пирогу?",
+        "de": "Schön, dass Sie da sind! Tee oder Kaffee?",
     },
     "helga-childhood-memory": {
-        "uz": "Salom! Men kecha kun bo‘yi eski suratlarni tomosha qildim. Sizning kechagi kuningiz qanday o‘tdi — nimalar qildingiz?",
-        "ru": "Привет! Я вчера весь день смотрела старые фотографии. А как прошёл твой вчерашний день?",
-        "de": "Wie war dein Tag gestern?",
+        "uz": "Xayrli kun! Men kecha kun bo‘yi eski suratlarni tomosha qildim. Sizning kechagi kuningiz qanday o‘tdi — nimalar qildingiz?",
+        "ru": "Добрый день! Я вчера весь день смотрела старые фотографии. А как прошёл ваш вчерашний день?",
+        "de": "Wie war Ihr Tag gestern?",
     },
     "weber-heating-repair": {
         "uz": "Weber eshitadi. Xayrli kun. Nima masala bo‘yicha qo‘ng‘iroq qildingiz? Bugun binoda yana uchta uchrashuvim bor.",
@@ -1435,6 +1771,26 @@ MISSION_OPENING_TRANSLATIONS: dict[str, dict[str, str]] = {
         "ru": "Следующая тема: если ИИ-переводчики переводят всё мгновенно, нужны ли через 10 лет курсы языков? Что думаешь?",
         "de": "Braucht man in zehn Jahren noch Sprachkurse?",
     },
+    "anna-bread-order": {
+        "uz": "Xayrli kun! Nonvoyxonamizga xush kelibsiz. Iltimos, nima sotib olmoqchisiz?",
+        "ru": "Добрый день! Добро пожаловать в пекарню. Что вы хотели бы купить?",
+        "de": "Was möchten Sie bitte kaufen?",
+    },
+    "anna-self-intro": {
+        "uz": "Xayrli kun! Mening ismim Anna. Sizning ismingiz nima va qayerdansiz?",
+        "ru": "Добрый день! Меня зовут Анна. Как вас зовут и откуда вы?",
+        "de": "Wie heißen Sie und woher kommen Sie?",
+    },
+    "tim-daily-routine": {
+        "uz": "Salom! Men har kuni soat yettida turaman. Sen ertalab soat nechada turasan?",
+        "ru": "Привет! Я встаю каждый день в семь часов. Во сколько ты встаёшь утром?",
+        "de": "Wann stehst du morgens auf?",
+    },
+    "tim-directions": {
+        "uz": "Salom! Shaharda biror joy qidiryapsanmi? Qanday yordam bera olaman?",
+        "ru": "Привет! Ищешь что-нибудь в городе? Чем могу помочь?",
+        "de": "Wie kann ich dir helfen?",
+    },
 }
 
 LEVEL_GROWTH_MAP: dict[str, str] = {
@@ -1463,7 +1819,7 @@ RECOMMENDED_VOCAB_BY_TARGET_LEVEL: dict[str, list[dict[str, str]]] = {
     "B2": [
         {"word": "allerdings", "uz": "biroq / ammo", "ru": "однако", "de": "jedoch"},
         {"word": "einerseits", "uz": "bir tomondan", "ru": "с одной стороны", "de": "auf der einen Seite"},
-        {"word": "überzeugen", "uz": "ishontirmoq", "ru": "убедить", "de": "argumentieren"},
+        {"word": "überzeugen", "uz": "ishontirmoq", "ru": "убедить", "de": "jemanden für etwas gewinnen"},
         {"word": "nachhaltig", "uz": "barqaror / uzoq muddatli", "ru": "устойчивый", "de": "dauerhaft"},
     ],
     "C1": [

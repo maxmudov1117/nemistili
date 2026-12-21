@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -128,6 +128,16 @@ async def create_task(
         skill_tags=task.skill_tags,
         latest_version=TaskVersionOut.model_validate(tv),
     )
+
+
+@router.get("/mock-items")
+async def list_published_mock_items(
+    module_code: str | None = Query(default=None),
+    cefr_code: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    svc = CatalogService(db)
+    return await svc.list_published_mock_items(module_code=module_code, cefr_code=cefr_code)
 
 
 @router.get("/profiles/{exam_slug}/{cefr_code}", response_model=FullExamProfileOut)

@@ -439,9 +439,9 @@ STAGE1_BANK: dict[str, dict[str, Any]] = {
                     "statt wie früher fünf Tage lang acht Stunden. Auf den ersten Blick sinkt die "
                     "wöchentliche Arbeitszeit um vier Stunden, doch Geschäftsführer Thomas Richter "
                     "berichtet von überraschend stabilen Umsätzen: Durch kürzere Besprechungen und "
-                    "bessere Routenplanung bei Kundenbesuchen verliere das Team deutlich weniger Zeit. "
-                    "Auch die Zahl der Krankheitstage sei um fast ein Viertel zurückgegangen. "
-                    "Allerdings funktioniere das Modell nicht in jeder Branche problemlos – etwa dann, "
+                    "bessere Routenplanung bei Kundenbesuchen verliert das Team deutlich weniger Zeit. "
+                    "Auch die Zahl der Krankheitstage ist um fast ein Viertel zurückgegangen. "
+                    "Allerdings funktioniert das Modell nicht in jeder Branche problemlos – etwa dann, "
                     "wenn ein Laden sechs Tage pro Woche für Laufkundschaft geöffnet bleiben muss."
                 ),
                 "items": [
@@ -676,6 +676,118 @@ STAGE1_BANK: dict[str, dict[str, Any]] = {
 
 STAGE2_BANK: dict[str, dict[str, dict[str, Any]]] = {
     "A": {
+        "A1": {
+            "hoeren": {
+                "section_code": "hoeren",
+                "title_de": "Hörverstehen · A1 Einstieg",
+                "time_limit_seconds": 240,
+                "tracks": [
+                    {
+                        "track_id": "A_A1_H_T1",
+                        "part_label": "Teil 1 · Kurze Ansage (2× hören)",
+                        "title_de": "Öffnungszeiten der Bäckerei",
+                        "max_replays": 2,
+                        "prep_seconds": 15,
+                        "audio_script_de": (
+                            "Guten Tag! Die Bäckerei Sonnenschein ist von Montag bis Samstag von sieben "
+                            "bis achtzehn Uhr geöffnet. Am Sonntag ist geschlossen."
+                        ),
+                        "questions": [
+                            {
+                                "id": "A_A1_H1",
+                                "type": "true_false",
+                                "points": 1.0,
+                                "prompt_de": "Die Bäckerei ist am Sonntag geöffnet.",
+                                "options": [{"value": "true", "label": "Richtig"}, {"value": "false", "label": "Falsch"}],
+                                "correct_answer": "false",
+                                "skill_tags": ["Hören: A1 Öffnungszeiten"],
+                                "explanation_uz": "Matnda yakshanba kuni yopiq ('geschlossen') ekani aytildi -> Falsch.",
+                                "explanation_ru": "В воскресенье пекарня закрыта -> Falsch.",
+                                "explanation_de": "Am Sonntag ist geschlossen -> Falsch.",
+                            },
+                            {
+                                "id": "A_A1_H2",
+                                "type": "multiple_choice",
+                                "points": 1.0,
+                                "prompt_de": "Wann öffnet die Bäckerei?",
+                                "options": [
+                                    {"value": "a", "label": "a) Um 7:00 Uhr"},
+                                    {"value": "b", "label": "b) Um 9:00 Uhr"},
+                                    {"value": "c", "label": "c) Um 18:00 Uhr"},
+                                ],
+                                "correct_answer": "a",
+                                "skill_tags": ["Hören: A1 Uhrzeit"],
+                                "explanation_uz": "Nonvoyxona soat 7:00 da ochiladi ('von sieben bis achtzehn Uhr') -> a.",
+                                "explanation_ru": "Пекарня открывается в 7:00 -> a.",
+                                "explanation_de": "Öffnung um sieben Uhr -> a.",
+                            },
+                        ],
+                    },
+                    {
+                        "track_id": "A_A1_H_T2",
+                        "part_label": "Teil 2 · Vorstellung (2× hören)",
+                        "title_de": "Hallo, ich bin Sara",
+                        "max_replays": 2,
+                        "prep_seconds": 15,
+                        "audio_script_de": (
+                            "Hallo! Ich heiße Sara. Ich komme aus Taschkent und wohne jetzt in Berlin. "
+                            "Ich lerne Deutsch im Kurs und trinke gern Tee."
+                        ),
+                        "questions": [
+                            {
+                                "id": "A_A1_H3",
+                                "type": "multiple_choice",
+                                "points": 1.0,
+                                "prompt_de": "Wo wohnt Sara jetzt?",
+                                "options": [
+                                    {"value": "a", "label": "a) In Hamburg"},
+                                    {"value": "b", "label": "b) In Berlin"},
+                                    {"value": "c", "label": "c) In München"},
+                                ],
+                                "correct_answer": "b",
+                                "skill_tags": ["Hören: A1 Vorstellung"],
+                                "explanation_uz": "Sara hozir Berlinda yashaydi -> b.",
+                                "explanation_ru": "Сара сейчас живёт в Берлине -> b.",
+                                "explanation_de": "Sara wohnt jetzt in Berlin -> b.",
+                            },
+                        ],
+                    },
+                ],
+            },
+            "schreiben": {
+                "section_code": "schreiben",
+                "title_de": "Schreiben · A1 Kurze Nachricht",
+                "time_limit_seconds": 300,
+                "min_words": 20,
+                "max_words": 60,
+                "prompt_de": (
+                    "Schreiben Sie eine kurze Nachricht an Ihren neuen Freund Tim (ca. 30 Wörter):"
+                ),
+                "leitpunkte": [
+                    "Sagen Sie Ihren Namen und woher Sie kommen.",
+                    "Schreiben Sie, was Sie gern machen.",
+                    "Schlagen Sie ein Treffen zum Kaffee vor.",
+                ],
+            },
+            "sprechen": {
+                "section_code": "sprechen",
+                "title_de": "Sprechen · A1 Vorstellung & Einkaufen",
+                "part_a": {
+                    "label": "Teil 1 · Sich vorstellen (ca. 30 Sek.)",
+                    "prompt_de": "Sagen Sie Ihren Namen, Ihr Land, Ihren Wohnort und Ihre Hobbys.",
+                    "guiding_points": ["Name", "Land / Stadt", "Sprachen / Hobby"],
+                },
+                "part_b": {
+                    "label": "Teil 2 · In der Bäckerei (2–3 Runden)",
+                    "prompt_de": "Kaufen Sie Brot und Kaffee und fragen Sie nach dem Preis.",
+                    "starter_examiner_de": "Guten Tag! Willkommen in der Bäckerei. Was möchten Sie bitte?",
+                    "fallback_replies_de": [
+                        "Gern! Hier sind zwei Brötchen und ein Kaffee. Das kostet vier Euro.",
+                        "Vielen Dank! Auf Wiedersehen!",
+                    ],
+                },
+            },
+        },
         "A2": {
             "hoeren": {
                 "section_code": "hoeren",
@@ -1230,6 +1342,106 @@ STAGE2_BANK: dict[str, dict[str, dict[str, Any]]] = {
 
 # Build Variant B Stage 2 dynamically with fresh distinct scenarios so Variant A & B never repeat
 STAGE2_BANK["B"] = {
+    "A1": {
+        "hoeren": {
+            "section_code": "hoeren",
+            "title_de": "Hörverstehen · A1 Einstieg (Form B)",
+            "time_limit_seconds": 240,
+            "tracks": [
+                {
+                    "track_id": "B_A1_H_T1",
+                    "part_label": "Teil 1 · Kurze Ansage (2× hören)",
+                    "title_de": "Der Bus kommt bald",
+                    "max_replays": 2,
+                    "prep_seconds": 15,
+                    "audio_script_de": (
+                        "Achtung! Der Bus Nummer zwölf zum Bahnhof fährt um zehn Uhr fünfzehn "
+                        "von Haltestelle zwei ab."
+                    ),
+                    "questions": [
+                        {
+                            "id": "B_A1_H1",
+                            "type": "multiple_choice",
+                            "points": 1.0,
+                            "prompt_de": "Welche Busnummer fährt zum Bahnhof?",
+                            "options": [
+                                {"value": "a", "label": "a) Nummer 2"},
+                                {"value": "b", "label": "b) Nummer 12"},
+                                {"value": "c", "label": "c) Nummer 15"},
+                            ],
+                            "correct_answer": "b",
+                            "skill_tags": ["Hören: A1 Zahlen"],
+                            "explanation_uz": "12-raqamli avtobus ('Nummer zwölf') vokzalga boradi -> b.",
+                            "explanation_ru": "До вокзала идёт автобус номер 12 -> b.",
+                            "explanation_de": "Bus Nummer zwölf -> b.",
+                        },
+                    ],
+                },
+                {
+                    "track_id": "B_A1_H_T2",
+                    "part_label": "Teil 2 · Im Café (2× hören)",
+                    "title_de": "Bestellung im Café",
+                    "max_replays": 2,
+                    "prep_seconds": 15,
+                    "audio_script_de": (
+                        "Gast: Ich möchte einen Tee und ein Stück Kuchen, bitte. "
+                        "Kellner: Gern! Das macht fünf Euro."
+                    ),
+                    "questions": [
+                        {
+                            "id": "B_A1_H2",
+                            "type": "multiple_choice",
+                            "points": 1.0,
+                            "prompt_de": "Wie viel kostet die Bestellung?",
+                            "options": [
+                                {"value": "a", "label": "a) 3 Euro"},
+                                {"value": "b", "label": "b) 5 Euro"},
+                                {"value": "c", "label": "c) 7 Euro"},
+                            ],
+                            "correct_answer": "b",
+                            "skill_tags": ["Hören: A1 Preise"],
+                            "explanation_uz": "Narxi 5 yevro ('fünf Euro') -> b.",
+                            "explanation_ru": "Заказ стоит 5 евро -> b.",
+                            "explanation_de": "Das macht fünf Euro -> b.",
+                        },
+                    ],
+                },
+            ],
+        },
+        "schreiben": {
+            "section_code": "schreiben",
+            "title_de": "Schreiben · A1 Einladung (Form B)",
+            "time_limit_seconds": 300,
+            "min_words": 20,
+            "max_words": 60,
+            "prompt_de": (
+                "Schreiben Sie eine kurze Nachricht an Ihre Freundin Anna (ca. 30 Wörter):"
+            ),
+            "leitpunkte": [
+                "Laden Sie Anna zum Tee am Samstag ein.",
+                "Sagen Sie die Uhrzeit.",
+                "Schreiben Sie einen kurzen Gruß.",
+            ],
+        },
+        "sprechen": {
+            "section_code": "sprechen",
+            "title_de": "Sprechen · A1 Alltag (Form B)",
+            "part_a": {
+                "label": "Teil 1 · Über den Tag sprechen (ca. 30 Sek.)",
+                "prompt_de": "Wann stehen Sie auf? Was machen Sie am Tag und am Abend?",
+                "guiding_points": ["Uhrzeit", "Arbeit / Kurs", "Abend"],
+            },
+            "part_b": {
+                "label": "Teil 2 · Ein Treffen planen (2–3 Runden)",
+                "prompt_de": "Planen Sie mit Tim einen Kaffee am Sonntag.",
+                "starter_examiner_de": "Hallo! Hast du am Sonntag Zeit für einen Kaffee?",
+                "fallback_replies_de": [
+                    "Super! Passt es um vierzehn Uhr?",
+                    "Sehr gut, bis Sonntag!",
+                ],
+            },
+        },
+    },
     "A2": {
         "hoeren": {
             "section_code": "hoeren",

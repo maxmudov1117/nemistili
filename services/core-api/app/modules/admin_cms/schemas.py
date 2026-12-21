@@ -93,6 +93,43 @@ class B2BLeadOut(BaseModel):
 
 class AdminUserPlanUpdateRequest(BaseModel):
     plan_id: uuid.UUID | None = None
+    duration_days: int | None = Field(default=None, ge=1, le=730)
+
+
+class AdminSelfUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class AdminUserCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+    role: str = Field(default="learner", pattern=r"^(learner|teacher|support|content_editor|super_admin)$")
+    target_cefr_level: str = Field(default="B1", pattern=r"^(A1|A2|B1|B2|C1)$")
+    is_internal: bool = False
+
+
+class AdminUserUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+    roles: list[str] | None = None
+    is_active: bool | None = None
+    is_internal: bool | None = None
+    target_cefr_level: str | None = Field(default=None, pattern=r"^(A1|A2|B1|B2|C1)$")
+
+
+class AdminUserBonusRequest(BaseModel):
+    mode: str = Field(default="add", pattern=r"^(add|subtract)$")
+    minutes: int = Field(..., ge=1, le=10000)
+    amount_uzs: int | None = Field(default=None, ge=0)
+    note: str | None = Field(default=None, max_length=255)
+
+
+class AdminToggleBlockRequest(BaseModel):
+    is_active: bool
 
 
 class AdminTestCreateRequest(BaseModel):
@@ -120,8 +157,16 @@ class AdminTestUpdateRequest(BaseModel):
 
 
 class BroadcastRequest(BaseModel):
-    segment: str = Field(default="all", pattern=r"^(all|b1|b2|free|premium)$")
+    segment: str = Field(
+        default="all",
+        pattern=r"^(all|b1|b2|B1|B2|free|premium|inactive|has_email|has_telegram)$",
+    )
     message: str = Field(..., min_length=2, max_length=4000)
+    channel: str = Field(default="telegram", pattern=r"^(telegram|email|both)$")
+    title: str = Field(default="", max_length=255)
+    link_url: str | None = Field(default=None, max_length=512)
+    link_text: str | None = Field(default=None, max_length=128)
+    test_only: bool = False
 
 
 class BroadcastResponse(BaseModel):
@@ -129,6 +174,47 @@ class BroadcastResponse(BaseModel):
     targeted: int
     sent: int
     failed: int
+    channel: str = "telegram"
+    campaign_id: str | None = None
+
+
+class BroadcastCampaignOut(BaseModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID
+    actor_name: str
+    channel: str
+    segment: str
+    title: str
+    message: str
+    link_url: str | None = None
+    link_text: str | None = None
+    targeted: int
+    sent: int
+    failed: int
+    is_test: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class WeeklyNewsCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=255)
+    summary: str = Field(..., min_length=4, max_length=2000)
+    link_url: str | None = Field(default=None, max_length=512)
+    link_text: str | None = Field(default=None, max_length=128)
+
+
+class WeeklyNewsOut(BaseModel):
+    id: uuid.UUID
+    actor_user_id: uuid.UUID
+    title: str
+    summary: str
+    link_url: str | None = None
+    link_text: str | None = None
+    is_published: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class AIControlsOut(BaseModel):

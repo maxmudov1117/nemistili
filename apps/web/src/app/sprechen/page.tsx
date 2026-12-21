@@ -4,6 +4,8 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useI18n } from '@/lib/i18n/context';
+import { useTelegram } from '@/lib/telegram/context';
+import { useVoiceRecorder } from '@/lib/useVoiceRecorder';
 import {
   EXAMINER_PROMPTS,
   VoiceSessionEngine,
@@ -17,14 +19,18 @@ import {
   createDailySpeakingSession,
   evaluateSprechenSession,
   fetchDailyPersonas,
+  fetchMyQuota,
+  fetchPublishedMocks,
   sendSprechenReply,
   submitDailySpeakingTurn,
   type CefrLevel,
   type DailyPersona,
   type DailyPersonasOverview,
   type DailySessionState,
+  type UserQuotaSummary,
 } from '@/lib/api';
-import { playGermanAudio, stopGermanAudio } from '@/lib/germanTts';
+import { playBilingualAudio, playGermanAudio, stopGermanAudio } from '@/lib/germanTts';
+import { DailyLiveCallClient, type LiveCallStatus } from '@/lib/geminiLiveClient';
 import { AcousticWaveform } from '@/components/AcousticWaveform';
 import { AnimatedPersonaStage, type StageState } from '@/components/AnimatedPersonaStage';
 import { DisclaimerBanner } from '@/components/DisclaimerBanner';
@@ -32,13 +38,123 @@ import { PersonaAvatar } from '@/components/PersonaAvatar';
 
 const STATE_ORDER: ExaminerState[] = ['intro', 'prep', 'speak', 'qa', 'wrap_up'];
 
-const EXAM_TOPICS: Array<{ id: string; level: 'B1' | 'B2'; title: string; introDe: string }> = [
+interface ExamTopicPart {
+  label: string;
+  title: string;
+  duration: string;
+  points: string[];
+}
+
+interface ExamTopic {
+  id: string;
+  level: 'A1' | 'A2' | 'B1' | 'B2';
+  title: string;
+  introDe: string;
+  parts: ExamTopicPart[];
+  isNew?: boolean;
+}
+
+const DEFAULT_PARTS_BY_LEVEL: Record<'A1' | 'A2' | 'B1' | 'B2', ExamTopicPart[]> = {
+  A1: [
+    {
+      label: 'Teil 1',
+      title: 'Sich vorstellen',
+      duration: '3 Min.',
+      points: ['Name, Alter, Land, Wohnort', 'Sprachen, Beruf, Hobby', 'Buchstabieren & Zahlen'],
+    },
+    {
+      label: 'Teil 2',
+      title: 'Um Informationen bitten & geben',
+      duration: '5 Min.',
+      points: ['Wortkarte nehmen & Frage stellen', 'Auf die Frage des Partners antworten'],
+    },
+    {
+      label: 'Teil 3',
+      title: 'Bitten formulieren & reagieren',
+      duration: '5 Min.',
+      points: ['Höfliche Bitte mit „bitte“', 'Einfache Antwort geben'],
+    },
+  ],
+  A2: [
+    {
+      label: 'Teil 1',
+      title: 'Fragen zur Person stellen',
+      duration: '3 Min.',
+      points: ['Wohnort, Familie, Alltag, Hobbys', 'Kurz auf Rückfragen reagieren'],
+    },
+    {
+      label: 'Teil 2',
+      title: 'Von sich erzählen',
+      duration: '5 Min.',
+      points: ['Themenkarte (z. B. Wochenende / Beruf)', '2–3 kurze Fragen beantworten'],
+    },
+    {
+      label: 'Teil 3',
+      title: 'Gemeinsam etwas planen',
+      duration: '5 Min.',
+      points: ['Vorschlag machen („Wollen wir...?“)', 'Zeit, Ort und Aktivität abmachen'],
+    },
+  ],
+  B1: [
+    {
+      label: 'Teil 1',
+      title: 'Gemeinsam etwas planen',
+      duration: '3 Min.',
+      points: ['Wann? Wo? Wie hinfahren?', 'Was mitbringen / Wer macht was?', 'Vorschläge annehmen oder ablehnen'],
+    },
+    {
+      label: 'Teil 2',
+      title: 'Präsentation zu einem Thema',
+      duration: '4 Min.',
+      points: ['Eigene Erfahrung beschreiben', 'Situation im Heimatland', 'Vor- und Nachteile nennen', 'Eigene Meinung begründen'],
+    },
+    {
+      label: 'Teil 3',
+      title: 'Rückmeldung & Fragen',
+      duration: '3 Min.',
+      points: ['Feedback zum Vortrag geben', '1–2 Nachfragen stellen & beantworten'],
+    },
+  ],
+  B2: [
+    {
+      label: 'Teil 1',
+      title: 'Vortrag halten',
+      duration: '4 Min.',
+      points: ['Verschiedene Möglichkeiten vorstellen', 'Eine Option begründet empfehlen', 'Vor- und Nachteile abwägen'],
+    },
+    {
+      label: 'Teil 2',
+      title: 'Diskussion führen',
+      duration: '5 Min.',
+      points: ['Eigene Position klar vertreten', 'Auf Gegenargumente eingehen', 'Gemeinsame Lösung / Kompromiss finden'],
+    },
+  ],
+};
+
+const EXAM_TOPICS: ExamTopic[] = [
+  {
+    id: 'a1-vorstellung',
+    level: 'A1',
+    title: 'Sich vorstellen & nach dem Weg fragen',
+    introDe:
+      'Guten Tag! Willkommen zur A1-Sprechen-Übung. Bitte stellen Sie sich zuerst kurz vor: Wie heißen Sie, woher kommen Sie und was machen Sie gern?',
+    parts: DEFAULT_PARTS_BY_LEVEL.A1,
+  },
+  {
+    id: 'a2-wochenende',
+    level: 'A2',
+    title: 'Über das Wochenende sprechen & Treffen planen',
+    introDe:
+      'Guten Tag! Willkommen zur A2-Sprechen-Übung. Erzählen Sie zuerst kurz, was Sie am Wochenende gern machen, und danach planen wir ein Treffen.',
+    parts: DEFAULT_PARTS_BY_LEVEL.A2,
+  },
   {
     id: 'ausflug',
     level: 'B1',
     title: 'Wochenendausflug für unsere Deutschgruppe planen',
     introDe:
       'Guten Tag! Willkommen zur B1-Sprechen-Simulation. Heute planen wir gemeinsam einen Wochenendausflug für unsere Deutschgruppe.',
+    parts: DEFAULT_PARTS_BY_LEVEL.B1,
   },
   {
     id: 'abschied',
@@ -46,6 +162,7 @@ const EXAM_TOPICS: Array<{ id: string; level: 'B1' | 'B2'; title: string; introD
     title: 'Abschiedsfeier für unsere Kursleiterin organisieren',
     introDe:
       'Guten Tag! Unser Deutschkurs geht bald zu Ende. Planen Sie gemeinsam mit mir eine kleine Überraschungsfeier für unsere Kursleiterin.',
+    parts: DEFAULT_PARTS_BY_LEVEL.B1,
   },
   {
     id: 'gesundheit',
@@ -53,6 +170,7 @@ const EXAM_TOPICS: Array<{ id: string; level: 'B1' | 'B2'; title: string; introD
     title: 'Gesund leben im Arbeits- und Studienalltag',
     introDe:
       'Guten Tag! Im heutigen Gespräch sprechen wir über das Thema „Gesund leben trotz Stress“. Welche Rolle spielen Sport und Ernährung für Sie?',
+    parts: DEFAULT_PARTS_BY_LEVEL.B1,
   },
   {
     id: 'homeoffice',
@@ -60,6 +178,7 @@ const EXAM_TOPICS: Array<{ id: string; level: 'B1' | 'B2'; title: string; introD
     title: 'Homeoffice vs. Präsenzpflicht im Unternehmen',
     introDe:
       'Guten Tag zur B2-Diskussion! Immer mehr Firmen verlangen wieder mehr Präsenztage im Büro. Wie bewerten Sie Vor- und Nachteile des Homeoffice?',
+    parts: DEFAULT_PARTS_BY_LEVEL.B2,
   },
   {
     id: 'umwelt',
@@ -67,6 +186,7 @@ const EXAM_TOPICS: Array<{ id: string; level: 'B1' | 'B2'; title: string; introD
     title: 'Nachhaltige Mobilität in Großstädten fördern',
     introDe:
       'Guten Tag! In unserer B2-Runde geht es heute um umweltfreundlichen Stadtverkehr. Sollten Innenstädte künftig weitgehend autofrei werden?',
+    parts: DEFAULT_PARTS_BY_LEVEL.B2,
   },
 ];
 
@@ -113,11 +233,13 @@ function formatTimer(sec: number): string {
 
 function SprechenContent() {
   const { t, locale } = useI18n();
+  const { isMiniApp, haptic } = useTelegram();
   const router = useRouter();
   const searchParams = useSearchParams();
   const apiLocale = locale === 'ru' ? 'ru' : locale === 'de' ? 'de' : 'uz';
 
   const initialModeParam = searchParams.get('mode');
+  const initialLevelParam = searchParams.get('level');
   const initialPersonaParam = searchParams.get('persona');
 
   const [activeTab, setActiveTab] = useState<'daily' | 'exam'>(
@@ -125,11 +247,23 @@ function SprechenContent() {
   );
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [speechSupported, setSpeechSupported] = useState(true);
+  const examSttRecorder = useVoiceRecorder({
+    language: 'de',
+    onTranscript: (text) => {
+      if (text.trim()) {
+        void submitExamLearnerTurn(text.trim());
+      }
+    },
+    onError: (msg) => {
+      setErrorMsg(msg);
+      setIsListening(false);
+    },
+  });
 
   // ── Daily Mode ("Gaplashish") State ──────────────────────────────────────
   const [overview, setOverview] = useState<DailyPersonasOverview | null>(null);
   const [loadingPersonas, setLoadingPersonas] = useState(true);
-  const [cefrFilter, setCefrFilter] = useState<'all' | 'A2–B1' | 'B1' | 'B2'>('all');
+  const [cefrFilter, setCefrFilter] = useState<'all' | 'A1' | 'A2–B1' | 'B1' | 'B2'>('all');
   const [selectedMissions, setSelectedMissions] = useState<Record<string, string>>({});
   const [voiceByPersona, setVoiceByPersona] = useState<Record<string, 'male' | 'female'>>({});
   const [setupModalPersona, setSetupModalPersona] = useState<DailyPersona | null>(null);
@@ -139,6 +273,8 @@ function SprechenContent() {
   >('mission');
   const [selectedLearnerLevel, setSelectedLearnerLevel] = useState<'A1' | 'A2' | 'B1' | 'B2' | 'C1'>('B1');
   const [dailySession, setDailySession] = useState<DailySessionState | null>(null);
+  const [dailyCallStarted, setDailyCallStarted] = useState(false);
+  const [dailyTextOpen, setDailyTextOpen] = useState(false);
   const [dailyBusy, setDailyBusy] = useState(false);
   const [dailyAudioPlaying, setDailyAudioPlaying] = useState(false);
   const [dailyError, setDailyError] = useState('');
@@ -149,7 +285,18 @@ function SprechenContent() {
   const [dailyListening, setDailyListening] = useState(false);
   const [dailyInterim, setDailyInterim] = useState('');
   const [dailySamples, setDailySamples] = useState<Float32Array | null>(null);
+  const [liveStatus, setLiveStatus] = useState<LiveCallStatus>('idle');
+  const [liveMicLevel, setLiveMicLevel] = useState(0);
+  const [quota, setQuota] = useState<UserQuotaSummary | null>(null);
+  const [maxCallSec, setMaxCallSec] = useState(360);
+  const [timeWarningMsg, setTimeWarningMsg] = useState('');
+  const [liveHistory, setLiveHistory] = useState<Array<{ id: string; role: 'model' | 'user'; text: string }>>([]);
+  const [liveStreamingUser, setLiveStreamingUser] = useState('');
+  const [liveStreamingModel, setLiveStreamingModel] = useState('');
+  const [showCallHelpers, setShowCallHelpers] = useState(false);
 
+  const liveClientRef = useRef<DailyLiveCallClient | null>(null);
+  const lastMicUpdateRef = useRef<number>(0);
   const dailyEngineRef = useRef<VoiceSessionEngine | null>(null);
   const dailyRecRef = useRef<SpeechRecognitionLike | null>(null);
   const dailySpokenRef = useRef<string>('');
@@ -162,7 +309,40 @@ function SprechenContent() {
 
   const [level, setLevel] = useState<CefrLevel>('B1');
   const [mode, setMode] = useState<SessionMode>('exam');
-  const [selectedTopicId, setSelectedTopicId] = useState<string>(EXAM_TOPICS[0].id);
+  const [selectedTopicId, setSelectedTopicId] = useState<string>('ausflug');
+  const [dynamicTopics, setDynamicTopics] = useState<ExamTopic[]>([]);
+
+  const allExamTopics = useMemo(() => [...dynamicTopics, ...EXAM_TOPICS], [dynamicTopics]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPublishedMocks('sprechen')
+      .then((items) => {
+        if (!active) return;
+        const mapped = items
+          .filter((it) => typeof it.prompt_json?.introDe === 'string')
+          .map((it) => {
+            const raw = (it.cefr_code || '').toUpperCase();
+            const lv: 'A1' | 'A2' | 'B1' | 'B2' =
+              raw === 'A1' || raw === 'A2' || raw === 'B2' ? raw : 'B1';
+            return {
+              id: `cms-${it.id}`,
+              level: lv,
+              title: it.title,
+              introDe: String(it.prompt_json.introDe),
+              parts: DEFAULT_PARTS_BY_LEVEL[lv],
+              isNew: it.is_new,
+            };
+          });
+        setDynamicTopics(mapped);
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [micPermission, setMicPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown');
   const [testingMic, setTestingMic] = useState(false);
   const [noiseWarning, setNoiseWarning] = useState(false);
@@ -184,8 +364,8 @@ function SprechenContent() {
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const selectedTopic = useMemo(
-    () => EXAM_TOPICS.find((tp) => tp.id === selectedTopicId) ?? EXAM_TOPICS[0],
-    [selectedTopicId]
+    () => allExamTopics.find((tp) => tp.id === selectedTopicId) ?? allExamTopics[0],
+    [allExamTopics, selectedTopicId]
   );
 
   const speakGerman = useCallback(
@@ -211,6 +391,22 @@ function SprechenContent() {
     [audioEnabled]
   );
 
+  const speakDailyBilingual = useCallback(
+    (text: string, voiceGender: 'male' | 'female' = 'male', rate?: number) => {
+      if (!audioEnabled || !text.trim()) return;
+      setDailyAudioPlaying(true);
+      playBilingualAudio(
+        text,
+        voiceGender,
+        () => {
+          setDailyAudioPlaying(false);
+        },
+        rate
+      );
+    },
+    [audioEnabled]
+  );
+
   const stopDailySpeech = useCallback(() => {
     stopGermanAudio();
     setDailyAudioPlaying(false);
@@ -219,9 +415,14 @@ function SprechenContent() {
   useEffect(() => {
     engineRef.current = new VoiceSessionEngine();
     dailyEngineRef.current = new VoiceSessionEngine();
-    setSpeechSupported(getSpeechRecognitionCtor() !== null);
+    setSpeechSupported(
+      getSpeechRecognitionCtor() !== null ||
+        (typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia))
+    );
 
     return () => {
+      liveClientRef.current?.stop();
+      liveClientRef.current = null;
       engineRef.current?.stop();
       dailyEngineRef.current?.stop();
       [recognitionRef.current, dailyRecRef.current].forEach((r) => {
@@ -237,7 +438,7 @@ function SprechenContent() {
     };
   }, []);
 
-  // Load 8 personas overview
+  // Load 8 personas overview + real speaking minutes quota
   const loadPersonas = useCallback(async () => {
     setLoadingPersonas(true);
     try {
@@ -248,18 +449,31 @@ function SprechenContent() {
     } finally {
       setLoadingPersonas(false);
     }
+    try {
+      setQuota(await fetchMyQuota());
+    } catch {
+      // Guest or offline fallback
+    }
   }, [apiLocale]);
 
   useEffect(() => {
     void loadPersonas();
   }, [loadPersonas]);
 
-  // Sync URL query param mode=exam
+  // Sync URL query params mode=exam & level=B1|B2
   useEffect(() => {
-    if (initialModeParam === 'exam') {
-      setActiveTab('exam');
-    }
+    setActiveTab(initialModeParam === 'exam' ? 'exam' : 'daily');
   }, [initialModeParam]);
+
+  useEffect(() => {
+    if (initialLevelParam === 'B1' || initialLevelParam === 'B2') {
+      setLevel(initialLevelParam);
+      const matchingTopic = EXAM_TOPICS.find((tp) => tp.level === initialLevelParam);
+      if (matchingTopic) {
+        setSelectedTopicId(matchingTopic.id);
+      }
+    }
+  }, [initialLevelParam]);
 
   const handleStartDailyPersona = useCallback(
     async (
@@ -294,15 +508,16 @@ function SprechenContent() {
         });
         setSetupModalPersona(null);
         setDailySession(state);
+        setDailyCallStarted(false);
+        setDailyTextOpen(false);
         setDailyElapsedSec(0);
-        speakDailyGerman(state.opening_de, state.persona.tts_rate);
       } catch (err) {
         setDailyError(err instanceof Error ? err.message : 'Suhbatni boshlab bo‘lmadi.');
       } finally {
         setDailyBusy(false);
       }
     },
-    [apiLocale, selectedDialogueMode, selectedLearnerLevel, selectedMissions, speakDailyGerman, stopDailySpeech, voiceByPersona]
+    [apiLocale, selectedDialogueMode, selectedLearnerLevel, selectedMissions, stopDailySpeech, voiceByPersona]
   );
 
   // Auto-open 2-step setup modal if ?persona=... passed from Main Page
@@ -317,12 +532,12 @@ function SprechenContent() {
     }
   }, [initialPersonaParam, overview, dailySession]);
 
-  // Daily timer
+  // Daily timer (starts only once user clicks the big Start button inside the card)
   useEffect(() => {
-    if (!dailySession || dailySession.status !== 'in_progress') return;
+    if (!dailySession || dailySession.status !== 'in_progress' || !dailyCallStarted) return;
     const id = setInterval(() => setDailyElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(id);
-  }, [dailySession]);
+  }, [dailySession, dailyCallStarted]);
 
   // Exam timer
   useEffect(() => {
@@ -350,7 +565,12 @@ function SprechenContent() {
       setDailySession(updated);
       const lastTurn = updated.turns[updated.turns.length - 1];
       if (lastTurn?.persona_reply_de) {
-        speakDailyGerman(lastTurn.persona_reply_de, updated.persona.tts_rate);
+        const combined = [lastTurn.persona_reaction_local, lastTurn.persona_reply_de]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        const vg: 'male' | 'female' = updated.voice_gender === 'female' ? 'female' : 'male';
+        speakDailyBilingual(combined, vg, updated.persona.tts_rate);
       }
     } catch (err) {
       setDailyError(err instanceof Error ? err.message : t.sprechen.errorReply);
@@ -444,6 +664,9 @@ function SprechenContent() {
       }
       setDailyListening(false);
     }
+    liveClientRef.current?.stop();
+    liveClientRef.current = null;
+    setLiveStatus('idle');
     stopDailySpeech();
     dailyEngineRef.current?.stop();
 
@@ -573,6 +796,31 @@ function SprechenContent() {
   };
 
   const handleToggleExamVoiceCapture = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    const useMediaRecorder = isMiniApp || !Ctor;
+
+    if (useMediaRecorder) {
+      if (examSttRecorder.recording) {
+        setIsListening(false);
+        setInterimSpeech('Ovoz matnga o‘girilmoqda...');
+        void examSttRecorder.stopAndTranscribe().finally(() => {
+          setInterimSpeech('');
+        });
+        return;
+      }
+      stopGermanAudio();
+      setErrorMsg('');
+      void examSttRecorder.startRecording().then((started) => {
+        if (started) {
+          setIsListening(true);
+          setMicPermission('granted');
+          setInterimSpeech('Eshitilmoqda... (to‘xtatish uchun yana bosing)');
+          setLiveAnnouncement(t.sprechen.listeningNow);
+        }
+      });
+      return;
+    }
+
     if (isListening) {
       try {
         recognitionRef.current?.stop();
@@ -583,7 +831,6 @@ function SprechenContent() {
       return;
     }
 
-    const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setSpeechSupported(false);
       setTextInputOpen(true);
@@ -721,93 +968,55 @@ function SprechenContent() {
         {liveAnnouncement}
       </div>
 
-      {/* Top Header + Audio Toggle */}
-      <header className="row-between" style={{ gap: '1rem' }}>
-        <div className="stack-xs">
-          <span className="kicker kicker-accent">
-            {activeTab === 'daily' ? t.sprechen.daily.kicker : t.sprechen.kicker}
-          </span>
-          <h1 className="display-title">
-            {activeTab === 'daily' ? t.sprechen.daily.title : t.sprechen.title}
-          </h1>
-          {activeTab === 'daily' && (
-            <p className="muted" style={{ maxWidth: '64ch' }}>
-              {t.sprechen.daily.subtitle}
-            </p>
+      {/* Top Header (hidden during active single-card Daily call) */}
+      {!(activeTab === 'daily' && dailySession) && (
+        <div className="stack-sm">
+          {activeTab === 'exam' && (
+            <div>
+              <Link
+                href="/mock"
+                className="xs font-mono"
+                style={{
+                  color: 'var(--ink-muted)',
+                  textDecoration: 'none',
+                  fontWeight: 600,
+                }}
+              >
+                ← Mock markaziga qaytish
+              </Link>
+            </div>
           )}
+          <header className="row-between" style={{ gap: '1rem' }}>
+            <div className="stack-xs">
+              <span className="kicker kicker-accent">
+                {activeTab === 'daily' ? t.sprechen.daily.kicker : t.sprechen.kicker}
+              </span>
+              <h1 className="display-title">
+                {activeTab === 'daily' ? t.sprechen.daily.title : t.sprechen.title}
+              </h1>
+              {activeTab === 'daily' && (
+                <p className="muted" style={{ maxWidth: '64ch' }}>
+                  {t.sprechen.daily.subtitle}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              aria-pressed={audioEnabled}
+              onClick={() => {
+                setAudioEnabled((prev) => {
+                  if (prev) stopGermanAudio();
+                  return !prev;
+                });
+              }}
+            >
+              {t.sprechen.audioVoiceLabel}: {audioEnabled ? t.sprechen.audioOn : t.sprechen.audioOff}
+            </button>
+          </header>
         </div>
-
-        <button
-          type="button"
-          className="btn btn-outline btn-sm"
-          aria-pressed={audioEnabled}
-          onClick={() => {
-            setAudioEnabled((prev) => {
-              if (prev) stopGermanAudio();
-              return !prev;
-            });
-          }}
-        >
-          {t.sprechen.audioVoiceLabel}: {audioEnabled ? t.sprechen.audioOn : t.sprechen.audioOff}
-        </button>
-      </header>
-
-      {/* Dual-Mode Swiss Switcher */}
-      <div
-        role="tablist"
-        aria-label="Sprechen mode switcher"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-          border: '1px solid var(--rule)',
-          borderRadius: '4px',
-          overflow: 'hidden',
-        }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'daily'}
-          onClick={() => {
-            stopGermanAudio();
-            setActiveTab('daily');
-          }}
-          className="font-mono small"
-          style={{
-            padding: '0.85rem 1rem',
-            border: 0,
-            borderRight: '1px solid var(--rule)',
-            backgroundColor: activeTab === 'daily' ? 'var(--ink)' : 'var(--surface)',
-            color: activeTab === 'daily' ? 'var(--surface)' : 'var(--ink)',
-            fontWeight: 600,
-            cursor: 'pointer',
-            textAlign: 'left',
-          }}
-        >
-          {t.sprechen.daily.tabDaily}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'exam'}
-          onClick={() => {
-            stopGermanAudio();
-            setActiveTab('exam');
-          }}
-          className="font-mono small"
-          style={{
-            padding: '0.85rem 1rem',
-            border: 0,
-            backgroundColor: activeTab === 'exam' ? 'var(--ink)' : 'var(--surface)',
-            color: activeTab === 'exam' ? 'var(--surface)' : 'var(--ink)',
-            fontWeight: 600,
-            cursor: 'pointer',
-            textAlign: 'left',
-          }}
-        >
-          {t.sprechen.daily.tabExam}
-        </button>
-      </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* TAB 1: DAILY SPRECHEN ("GAPLASHISH" — 8 PERSONAS + MICRO-FEEDBACK) */}
@@ -828,13 +1037,33 @@ function SprechenContent() {
 
           {/* View A: 8-Persona Gallery */}
           {!dailySession && (
-            <div className="stack-md">
+            <div className="stack-lg">
+              {/* Centered Clean Persona Hero */}
+              <div className="stack-sm" style={{ textAlign: 'center', alignItems: 'center', paddingTop: '0.5rem' }}>
+                <span className="tag tag-accent font-mono">
+                  AI Speaking · {overview?.personas.length ?? 10} ta Nemis Personasi · A1–C1
+                </span>
+                <h2 className="display-title" style={{ maxWidth: '22ch' }}>
+                  doycha <span className="sw-gradient-text">AI Personalar</span>
+                </h2>
+              </div>
+
               {/* Filter + Today Stats Bar */}
-              <div className="panel row-between" style={{ gap: '1rem' }}>
+              <div
+                className="panel row-between"
+                style={{
+                  gap: '0.85rem',
+                  borderRadius: '16px',
+                  padding: '0.75rem 1rem',
+                  border: '1px solid var(--rule)',
+                  boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)',
+                }}
+              >
                 <div className="row-wrap" style={{ gap: '0.4rem' }}>
                   {(
                     [
                       { id: 'all', label: t.sprechen.daily.filterAll },
+                      { id: 'A1', label: 'A1' },
                       { id: 'A2–B1', label: 'A2–B1' },
                       { id: 'B1', label: 'B1' },
                       { id: 'B2', label: 'B2' },
@@ -843,7 +1072,7 @@ function SprechenContent() {
                     <button
                       key={f.id}
                       type="button"
-                      className={cefrFilter === f.id ? 'btn btn-dark btn-sm' : 'btn btn-ghost btn-sm'}
+                      className={cefrFilter === f.id ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm'}
                       onClick={() => setCefrFilter(f.id)}
                     >
                       {f.label}
@@ -852,8 +1081,23 @@ function SprechenContent() {
                 </div>
 
                 {overview && (
-                  <div className="row-wrap font-mono xs" style={{ gap: '1rem' }}>
-                    <span>
+                  <div className="row-wrap font-mono xs" style={{ gap: '0.5rem' }}>
+                    {quota && (
+                      <span
+                        className="tag"
+                        style={{
+                          whiteSpace: 'nowrap',
+                          borderColor: !quota.is_unlimited && quota.speaking_total_remaining_min <= 5 ? 'var(--rose)' : 'rgba(16, 185, 129, 0.35)',
+                          backgroundColor: !quota.is_unlimited && quota.speaking_total_remaining_min <= 5 ? 'var(--rose-tint)' : 'var(--emerald-tint)',
+                          color: !quota.is_unlimited && quota.speaking_total_remaining_min <= 5 ? 'var(--rose)' : 'var(--emerald)',
+                        }}
+                      >
+                        {quota.is_unlimited
+                          ? 'Daqiqa: Cheksiz'
+                          : `${quota.speaking_total_remaining_min} daq${quota.bonus_minutes > 0 ? ` (+${quota.bonus_minutes})` : ''}`}
+                      </span>
+                    )}
+                    <span className="tag" style={{ whiteSpace: 'nowrap' }}>
                       {t.sprechen.daily.sessionsTodayLabel}:{' '}
                       <strong>
                         {overview.sessions_today}
@@ -862,23 +1106,23 @@ function SprechenContent() {
                           : ''}
                       </strong>
                     </span>
-                    <span style={{ color: 'var(--accent)' }}>
-                      {t.sprechen.daily.xpTodayLabel}: <strong>+{overview.xp_today} XP</strong>
+                    <span className="tag tag-accent" style={{ whiteSpace: 'nowrap' }}>
+                      <strong>+{overview.xp_today} XP</strong>
                     </span>
                   </div>
                 )}
               </div>
 
               {loadingPersonas ? (
-                <div className="grid-12" style={{ gap: '1rem' }}>
+                <div className="sw-persona-grid">
                   {[1, 2, 3, 4].map((n) => (
-                    <div key={n} className="col-6 panel">
-                      <div className="skeleton" style={{ height: '140px', width: '100%' }} />
+                    <div key={n} className="sw-persona-card">
+                      <div className="skeleton" style={{ height: '190px', width: '100%', borderRadius: '18px' }} />
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="grid-12" style={{ gap: '1rem' }}>
+                <div className="sw-persona-grid">
                   {filteredPersonas.map((p) => {
                     const activeMissionId = selectedMissions[p.id] || p.missions[0]?.id;
                     const activeMission =
@@ -889,52 +1133,33 @@ function SprechenContent() {
                     return (
                       <article
                         key={p.id}
-                        className="col-6 panel stack-sm"
+                        className="sw-persona-card"
                         style={{
-                          justifyContent: 'space-between',
-                          borderRadius: '14px',
-                          border: `1.5px solid ${p.theme_color}35`,
-                          backgroundColor: '#FFFFFF',
-                          boxShadow: `0 6px 20px ${p.theme_color}12`,
+                          border: '1px solid var(--rule)',
+                          boxShadow: '0 2px 10px rgba(15, 23, 42, 0.04)',
                         }}
                       >
                         <div className="stack-sm">
-                          <div className="row-between" style={{ gap: '0.75rem', alignItems: 'flex-start' }}>
-                            <div className="row-wrap" style={{ gap: '0.85rem', alignItems: 'center' }}>
+                          <div className="row-between" style={{ gap: '0.75rem', alignItems: 'center' }}>
+                            <div className="row-wrap" style={{ gap: '0.75rem', alignItems: 'center' }}>
                               <PersonaAvatar
                                 avatarKey={p.avatar_key}
                                 name={p.name}
-                                size={60}
+                                size={56}
                                 accentColor={p.theme_color}
                                 tintColor={p.tint_color}
                                 animated
                               />
-                              <div className="stack-xs">
-                                <span
-                                  className="font-mono"
-                                  style={{
-                                    fontSize: '0.68rem',
-                                    fontWeight: 700,
-                                    letterSpacing: '0.06em',
-                                    color: p.theme_color,
-                                  }}
-                                >
-                                  {p.mood_kicker || p.cefr_badge}
-                                </span>
-                                <h2
-                                  style={{
-                                    fontSize: '1.3rem',
-                                    fontWeight: 700,
-                                    lineHeight: 1.15,
-                                    color: 'var(--ink)',
-                                  }}
-                                >
-                                  {p.name}
-                                </h2>
-                                <span className="xs muted">
-                                  {p.role} · {p.cefr_badge}
-                                </span>
-                              </div>
+                              <h2
+                                style={{
+                                  fontSize: '1.25rem',
+                                  fontWeight: 700,
+                                  lineHeight: 1.2,
+                                  color: 'var(--ink)',
+                                }}
+                              >
+                                {p.name}
+                              </h2>
                             </div>
 
                             <span
@@ -942,11 +1167,11 @@ function SprechenContent() {
                               style={{
                                 fontSize: '0.7rem',
                                 fontWeight: 700,
-                                padding: '0.25rem 0.65rem',
+                                padding: '0.22rem 0.6rem',
                                 borderRadius: '999px',
                                 backgroundColor: p.tint_color,
                                 color: p.theme_color,
-                                border: `1px solid ${p.theme_color}30`,
+                                border: `1px solid ${p.theme_color}25`,
                                 whiteSpace: 'nowrap',
                               }}
                             >
@@ -954,103 +1179,59 @@ function SprechenContent() {
                             </span>
                           </div>
 
-                          <p className="small muted" style={{ lineHeight: 1.45 }}>
+                          <p
+                            className="small muted"
+                            style={{
+                              lineHeight: 1.45,
+                              display: '-webkit-box',
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: 'vertical',
+                              overflow: 'hidden',
+                            }}
+                          >
                             {p.tagline}
                           </p>
 
-                          {/* Mission Selector inside Persona Card */}
-                          <div className="stack-xs" style={{ paddingTop: '0.15rem' }}>
-                            <span className="kicker">{t.sprechen.daily.chooseMissionLabel}</span>
-                            <div className="row-wrap" style={{ gap: '0.4rem' }}>
-                              {p.missions.map((m) => (
+                          {/* Compact Inline Voice Segmented Toggle */}
+                          <div
+                            style={{
+                              display: 'inline-grid',
+                              gridTemplateColumns: '1fr 1fr',
+                              gap: '0.25rem',
+                              padding: '0.2rem',
+                              borderRadius: '10px',
+                              backgroundColor: 'var(--surface-alt)',
+                              border: '1px solid var(--rule)',
+                            }}
+                          >
+                            {(['male', 'female'] as const).map((vg) => {
+                              const active = chosenVoice === vg;
+                              return (
                                 <button
-                                  key={m.id}
+                                  key={vg}
                                   type="button"
-                                  className={
-                                    activeMission?.id === m.id
-                                      ? 'btn btn-dark btn-sm'
-                                      : 'btn btn-outline btn-sm'
-                                  }
                                   onClick={() =>
-                                    setSelectedMissions((prev) => ({ ...prev, [p.id]: m.id }))
+                                    setVoiceByPersona((prev) => ({ ...prev, [p.id]: vg }))
                                   }
+                                  style={{
+                                    padding: '0.4rem 0.65rem',
+                                    borderRadius: '8px',
+                                    border: 'none',
+                                    backgroundColor: active ? 'var(--surface)' : 'transparent',
+                                    color: active ? 'var(--ink)' : 'var(--ink-muted)',
+                                    boxShadow: active ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
+                                    cursor: 'pointer',
+                                    textAlign: 'center',
+                                    fontSize: '0.78rem',
+                                    fontWeight: active ? 700 : 500,
+                                  }}
                                 >
-                                  {m.title}
+                                  {vg === 'male'
+                                    ? t.sprechen.daily.voiceMale
+                                    : t.sprechen.daily.voiceFemale}
                                 </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {/* Voice Gender Toggle */}
-                          <div className="stack-xs" style={{ paddingTop: '0.25rem' }}>
-                            <span
-                              className="font-mono"
-                              style={{
-                                fontSize: '0.68rem',
-                                letterSpacing: '0.06em',
-                                color: 'var(--ink-muted)',
-                                fontWeight: 600,
-                              }}
-                            >
-                              {t.sprechen.daily.voiceSelectLabel}
-                            </span>
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 1fr',
-                                gap: '0.5rem',
-                              }}
-                            >
-                              {(['male', 'female'] as const).map((vg) => {
-                                const active = chosenVoice === vg;
-                                return (
-                                  <button
-                                    key={vg}
-                                    type="button"
-                                    onClick={() =>
-                                      setVoiceByPersona((prev) => ({ ...prev, [p.id]: vg }))
-                                    }
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '0.5rem',
-                                      padding: '0.5rem 0.7rem',
-                                      borderRadius: '10px',
-                                      border: active
-                                        ? `1.5px solid #0F172A`
-                                        : '1px solid var(--rule)',
-                                      backgroundColor: active ? '#0F172A' : '#F8FAFC',
-                                      color: active ? '#FFFFFF' : 'var(--ink)',
-                                      cursor: 'pointer',
-                                      textAlign: 'left',
-                                      fontSize: '0.78rem',
-                                      fontWeight: 600,
-                                    }}
-                                  >
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                      <circle
-                                        cx="12"
-                                        cy="8"
-                                        r="4"
-                                        stroke={active ? '#FFFFFF' : p.theme_color}
-                                        strokeWidth="2"
-                                      />
-                                      <path
-                                        d="M5 20 C5 16 19 16 19 20"
-                                        stroke={active ? '#FFFFFF' : p.theme_color}
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                      />
-                                    </svg>
-                                    <span>
-                                      {vg === 'male'
-                                        ? t.sprechen.daily.voiceMale
-                                        : t.sprechen.daily.voiceFemale}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -1063,15 +1244,14 @@ function SprechenContent() {
                           }}
                           style={{
                             width: '100%',
-                            padding: '0.8rem 1rem',
+                            padding: '0.75rem 1rem',
                             borderRadius: '10px',
                             border: 'none',
                             backgroundColor: p.theme_color,
                             color: '#FFFFFF',
                             fontWeight: 700,
-                            fontSize: '0.92rem',
+                            fontSize: '0.9rem',
                             cursor: 'pointer',
-                            boxShadow: `0 4px 12px ${p.theme_color}40`,
                           }}
                         >
                           {dailyBusy
@@ -1084,8 +1264,259 @@ function SprechenContent() {
                 </div>
               )}
 
-              {/* 2-Step Goal & CEFR Level Modal */}
+              {/* 2-Step Goal & CEFR Level Modal (Compact iOS Bottom Sheet inside Telegram Mini App) */}
               {setupModalPersona && (
+                isMiniApp ? (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={
+                      setupStep === 1
+                        ? t.sprechen.daily.setupGoalTitle
+                        : t.sprechen.daily.setupLevelTitle
+                    }
+                    className="tma-sheet-overlay"
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget && !dailyBusy) {
+                        setSetupModalPersona(null);
+                      }
+                    }}
+                  >
+                    <div className="tma-sheet-card">
+                      <span className="tma-sheet-grabber" aria-hidden="true" />
+
+                      <div className="tma-sheet-head">
+                        <PersonaAvatar
+                          avatarKey={setupModalPersona.avatar_key}
+                          name={setupModalPersona.name}
+                          size={44}
+                          accentColor={setupModalPersona.theme_color}
+                          tintColor={setupModalPersona.tint_color}
+                          animated
+                        />
+                        <div className="tma-sheet-head-meta">
+                          <strong>
+                            {setupStep === 1
+                              ? t.sprechen.daily.setupGoalTitle
+                              : t.sprechen.daily.setupLevelTitle}
+                          </strong>
+                          <span>
+                            {setupModalPersona.name} ·{' '}
+                            {setupStep === 1
+                              ? t.sprechen.daily.setupGoalSubtitle
+                              : t.sprechen.daily.setupLevelNote}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="tma-sheet-close"
+                          aria-label="Yopish"
+                          disabled={dailyBusy}
+                          onClick={() => {
+                            haptic.select();
+                            setSetupModalPersona(null);
+                          }}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                          </svg>
+                        </button>
+                      </div>
+
+                      {setupStep === 1 ? (
+                        <div className="tma-ios-group">
+                          {(
+                            [
+                              {
+                                id: 'mission' as const,
+                                num: '01',
+                                title: t.sprechen.daily.modeMissionTitle,
+                                sub: t.sprechen.daily.modeMissionSub,
+                                color: '#2563EB',
+                              },
+                              {
+                                id: 'free_chat' as const,
+                                num: '02',
+                                title: t.sprechen.daily.modeFreeChatTitle,
+                                sub: t.sprechen.daily.modeFreeChatSub,
+                                color: '#D97706',
+                              },
+                              {
+                                id: 'grammar_topic' as const,
+                                num: '03',
+                                title: t.sprechen.daily.modeGrammarTitle,
+                                sub: t.sprechen.daily.modeGrammarSub,
+                                color: '#1B204A',
+                              },
+                              {
+                                id: 'exam_prep' as const,
+                                num: '04',
+                                title: t.sprechen.daily.modeExamPrepTitle,
+                                sub: t.sprechen.daily.modeExamPrepSub,
+                                color: '#F05545',
+                              },
+                            ]
+                          ).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className="tma-ios-row tma-sheet-mode-row"
+                              onClick={() => {
+                                haptic.select();
+                                setSelectedDialogueMode(item.id);
+                                setSetupStep(2);
+                              }}
+                            >
+                              <span className="tma-ios-row-left">
+                                <span
+                                  className="tma-ios-icon-box font-mono"
+                                  style={{
+                                    background: item.color,
+                                    color: '#FFFFFF',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 800,
+                                    width: '34px',
+                                    height: '34px',
+                                  }}
+                                >
+                                  {item.num}
+                                </span>
+                                <span className="tma-sheet-row-text">
+                                  <strong>{item.title}</strong>
+                                  <span>{item.sub}</span>
+                                </span>
+                              </span>
+                              <span className="tma-ios-row-value" aria-hidden="true">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M9 18l6-6-6-6" />
+                                </svg>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="tma-ios-group">
+                            {(
+                              [
+                                {
+                                  lvl: 'A1' as const,
+                                  title: locale === 'ru' ? 'A1 · Начальный' : locale === 'de' ? 'A1 · Anfänger' : 'A1 · Boshlang‘ich',
+                                  target: 'A2',
+                                },
+                                {
+                                  lvl: 'A2' as const,
+                                  title: locale === 'ru' ? 'A2 · Элементарный' : locale === 'de' ? 'A2 · Grundlagen' : 'A2 · Elementar',
+                                  target: 'B1',
+                                },
+                                {
+                                  lvl: 'B1' as const,
+                                  title: locale === 'ru' ? 'B1 · Средний' : locale === 'de' ? 'B1 · Mittelstufe' : 'B1 · O‘rta',
+                                  target: 'B2',
+                                },
+                                {
+                                  lvl: 'B2' as const,
+                                  title: locale === 'ru' ? 'B2 · Выше среднего' : locale === 'de' ? 'B2 · Fortgeschritten' : 'B2 · Yuqori O‘rta',
+                                  target: 'C1',
+                                },
+                                {
+                                  lvl: 'C1' as const,
+                                  title: locale === 'ru' ? 'C1 · Продвинутый' : locale === 'de' ? 'C1 · Kompetent' : 'C1 · Mukammal',
+                                  target: 'C1+',
+                                },
+                              ]
+                            ).map((item) => {
+                              const active = selectedLearnerLevel === item.lvl;
+                              return (
+                                <button
+                                  key={item.lvl}
+                                  type="button"
+                                  disabled={dailyBusy}
+                                  aria-pressed={active}
+                                  className={`tma-ios-row tma-sheet-level-row${active ? ' is-selected' : ''}`}
+                                  onClick={() => {
+                                    haptic.select();
+                                    setSelectedLearnerLevel(item.lvl);
+                                  }}
+                                >
+                                  <span className="tma-ios-row-left">
+                                    <span className="tma-sheet-lvl-badge font-mono">
+                                      {item.lvl}
+                                    </span>
+                                    <span className="tma-ios-row-label">{item.title}</span>
+                                  </span>
+                                  <span className="tma-ios-row-value font-mono" style={{ fontSize: '0.72rem' }}>
+                                    → {item.target}
+                                    <span className="tma-onboarding-radio" aria-hidden="true" />
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {dailyError && (
+                            <div className="tma-ios-alert is-error" role="alert">
+                              <span>{dailyError}</span>
+                              {/limit|freemium/i.test(dailyError) && (
+                                <>
+                                  {' '}
+                                  <Link href="/pricing" style={{ color: 'var(--tma-accent)', fontWeight: 700 }}>
+                                    {locale === 'ru' ? 'Тарифы →' : locale === 'de' ? 'Tarife →' : 'Tariflar →'}
+                                  </Link>
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="tma-sheet-actions">
+                            <button
+                              type="button"
+                              className="tma-onboarding-primary-btn"
+                              style={{ marginTop: 0 }}
+                              disabled={dailyBusy}
+                              onClick={() => {
+                                haptic.impact('medium');
+                                void handleStartDailyPersona(setupModalPersona, {
+                                  dialogueMode: selectedDialogueMode,
+                                  learnerLevel: selectedLearnerLevel,
+                                  voiceGender:
+                                    voiceByPersona[setupModalPersona.id] ||
+                                    (setupModalPersona.default_voice === 'female' ? 'female' : 'male'),
+                                  forceNew: true,
+                                });
+                              }}
+                            >
+                              {dailyBusy
+                                ? locale === 'ru'
+                                  ? 'Подготовка...'
+                                  : locale === 'de'
+                                    ? 'Wird geladen...'
+                                    : 'Tayyorlanmoqda...'
+                                : locale === 'ru'
+                                  ? `Начать (${selectedLearnerLevel}) →`
+                                  : locale === 'de'
+                                    ? `Starten (${selectedLearnerLevel}) →`
+                                    : `Boshlash (${selectedLearnerLevel}) →`}
+                            </button>
+                            <button
+                              type="button"
+                              className="tma-ios-text-btn"
+                              disabled={dailyBusy}
+                              onClick={() => {
+                                haptic.select();
+                                setDailyError('');
+                                setSetupStep(1);
+                              }}
+                            >
+                              {t.sprechen.daily.backBtn}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : (
                 <div
                   role="dialog"
                   aria-modal="true"
@@ -1094,32 +1525,14 @@ function SprechenContent() {
                       ? t.sprechen.daily.setupGoalTitle
                       : t.sprechen.daily.setupLevelTitle
                   }
-                  style={{
-                    position: 'fixed',
-                    inset: 0,
-                    zIndex: 80,
-                    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    padding: '1rem',
-                    overflowY: 'auto',
-                  }}
+                  className="sw-modal-overlay"
                   onClick={(e) => {
-                    if (e.target === e.currentTarget) setSetupModalPersona(null);
+                    if (e.target === e.currentTarget && !dailyBusy) {
+                      setSetupModalPersona(null);
+                    }
                   }}
                 >
-                  <div
-                    className="panel stack-md"
-                    style={{
-                      maxWidth: '580px',
-                      width: '100%',
-                      borderRadius: '20px',
-                      padding: '1.75rem',
-                      backgroundColor: '#FFFFFF',
-                      boxShadow: '0 24px 60px rgba(15, 23, 42, 0.25)',
-                    }}
-                  >
+                  <div className="sw-modal-card stack-sm" style={{ padding: '1.35rem 1.5rem' }}>
                     {setupStep === 1 ? (
                       <>
                         <div className="stack-xs" style={{ textAlign: 'center', alignItems: 'center' }}>
@@ -1145,7 +1558,7 @@ function SprechenContent() {
                         <div
                           style={{
                             display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                             gap: '0.85rem',
                           }}
                         >
@@ -1156,8 +1569,8 @@ function SprechenContent() {
                                 title: t.sprechen.daily.modeGrammarTitle,
                                 sub: t.sprechen.daily.modeGrammarSub,
                                 badge: t.sprechen.daily.modeGrammarBadge,
-                                color: '#7C3AED',
-                                bg: '#F5F3FF',
+                                color: 'var(--ink)',
+                                bg: 'var(--surface-alt)',
                               },
                               {
                                 id: 'mission' as const,
@@ -1294,30 +1707,22 @@ function SprechenContent() {
                                 key={item.lvl}
                                 type="button"
                                 disabled={dailyBusy}
-                                onClick={() => {
-                                  setSelectedLearnerLevel(item.lvl);
-                                  void handleStartDailyPersona(setupModalPersona, {
-                                    dialogueMode: selectedDialogueMode,
-                                    learnerLevel: item.lvl,
-                                    voiceGender:
-                                      voiceByPersona[setupModalPersona.id] ||
-                                      (setupModalPersona.default_voice === 'female' ? 'female' : 'male'),
-                                    forceNew: true,
-                                  });
-                                }}
+                                aria-pressed={active}
+                                onClick={() => setSelectedLearnerLevel(item.lvl)}
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
                                   justifyContent: 'space-between',
                                   gap: '0.75rem',
-                                  padding: '0.85rem 1rem',
+                                  padding: '0.68rem 0.9rem',
                                   borderRadius: '12px',
                                   border: active
                                     ? `2px solid ${setupModalPersona.theme_color}`
-                                    : '1px solid var(--rule)',
-                                  backgroundColor: active ? setupModalPersona.tint_color : '#FFFFFF',
+                                    : '1.5px solid var(--rule)',
+                                  backgroundColor: active ? setupModalPersona.tint_color : 'var(--surface)',
                                   cursor: 'pointer',
                                   textAlign: 'left',
+                                  transition: 'border-color 140ms ease, background-color 140ms ease',
                                 }}
                               >
                                 <div className="stack-xs">
@@ -1327,6 +1732,7 @@ function SprechenContent() {
                                       color: active ? setupModalPersona.theme_color : 'var(--ink)',
                                     }}
                                   >
+                                    {active ? '✓ ' : ''}
                                     {item.title}
                                   </strong>
                                   <span className="xs muted">{item.sub}</span>
@@ -1338,8 +1744,8 @@ function SprechenContent() {
                                     fontWeight: 700,
                                     padding: '0.3rem 0.7rem',
                                     borderRadius: '999px',
-                                    backgroundColor: '#EEF2FF',
-                                    color: '#4338CA',
+                                    backgroundColor: active ? setupModalPersona.theme_color : '#EEF2FF',
+                                    color: active ? '#FFFFFF' : '#4338CA',
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
@@ -1351,139 +1757,266 @@ function SprechenContent() {
                           })}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setSetupStep(1)}
-                          className="btn btn-outline"
-                          style={{ width: '100%', borderRadius: '10px' }}
-                        >
-                          {t.sprechen.daily.backBtn}
-                        </button>
+                        <div className="stack-xs" style={{ paddingTop: '0.2rem' }}>
+                          {dailyError && (
+                            <div
+                              role="alert"
+                              className="stack-xs"
+                              style={{
+                                padding: '0.75rem 0.95rem',
+                                borderRadius: '12px',
+                                backgroundColor: '#FFF1F2',
+                                border: '1px solid #FDA4AF',
+                                color: '#BE123C',
+                                fontSize: '0.84rem',
+                                fontWeight: 600,
+                              }}
+                            >
+                              <span>{dailyError}</span>
+                              {/limit|freemium/i.test(dailyError) && (
+                                <Link
+                                  href="/pricing"
+                                  style={{
+                                    color: 'var(--accent)',
+                                    fontWeight: 800,
+                                    textDecoration: 'underline',
+                                  }}
+                                >
+                                  Standart / Premiumga o‘tish →
+                                </Link>
+                              )}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={dailyBusy}
+                            onClick={() => {
+                              void handleStartDailyPersona(setupModalPersona, {
+                                dialogueMode: selectedDialogueMode,
+                                learnerLevel: selectedLearnerLevel,
+                                voiceGender:
+                                  voiceByPersona[setupModalPersona.id] ||
+                                  (setupModalPersona.default_voice === 'female' ? 'female' : 'male'),
+                                forceNew: true,
+                              });
+                            }}
+                            className="btn btn-primary"
+                            style={{
+                              width: '100%',
+                              minHeight: '52px',
+                              borderRadius: '16px',
+                              fontSize: '1rem',
+                              fontWeight: 800,
+                              background: `linear-gradient(135deg, ${setupModalPersona.theme_color} 0%, var(--accent) 100%)`,
+                            }}
+                          >
+                            {dailyBusy
+                              ? 'Tayyorlanmoqda...'
+                              : `${setupModalPersona.name} bilan suhbatni boshlash (${selectedLearnerLevel}) →`}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={dailyBusy}
+                            onClick={() => {
+                              setDailyError('');
+                              setSetupStep(1);
+                            }}
+                            className="btn btn-outline"
+                            style={{ width: '100%', borderRadius: '14px' }}
+                          >
+                            {t.sprechen.daily.backBtn}
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>
                 </div>
+                )
               )}
             </div>
           )}
 
-          {/* View B: Active Bilingual Stage + Micro-Feedback Conversation */}
+          {/* View B: Full-Duplex Gemini Live Audio Single Card (CefrSpeak-style) */}
           {dailySession && dailySession.status === 'in_progress' && (() => {
-            const latestTurn =
-              dailySession.turns.length > 0
-                ? dailySession.turns[dailySession.turns.length - 1]
-                : null;
-            const stageState: StageState = dailyAudioPlaying
-              ? 'speaking'
-              : dailyListening
-              ? 'listening'
+            const stageState: StageState =
+              liveStatus === 'speaking' || dailyAudioPlaying
+                ? 'speaking'
+                : liveStatus === 'listening'
+                ? 'listening'
+                : liveStatus === 'connecting' || dailyBusy
+                ? 'thinking'
+                : 'idle';
+            const statusLabel = !dailyCallStarted
+              ? 'Boshlash uchun tugmani bosing'
+              : liveStatus === 'connecting'
+              ? 'Iltimos, kuting...'
+              : liveStatus === 'speaking' || dailyAudioPlaying
+              ? t.sprechen.daily.statusSpeaking
+              : liveStatus === 'listening'
+              ? t.sprechen.daily.statusListening
               : dailyBusy
-              ? 'thinking'
-              : 'idle';
-            const statusLabel =
-              stageState === 'speaking'
-                ? t.sprechen.daily.statusSpeaking
-                : stageState === 'listening'
-                ? t.sprechen.daily.statusListening
-                : stageState === 'thinking'
-                ? t.sprechen.daily.statusThinking
-                : t.sprechen.daily.statusReady;
-            const currentEmotion =
-              latestTurn?.emotion || dailySession.persona.default_emotion || 'happy';
-            const currentGermanSpeech = latestTurn
-              ? latestTurn.persona_reply_de
-              : dailySession.opening_de;
-            const currentLocalIntroOrReaction = latestTurn
-              ? latestTurn.persona_reaction_local
-              : dailySession.opening_intro_local;
-            const currentTranslation = latestTurn
-              ? latestTurn.persona_reply_translation
-              : dailySession.opening_de_translation;
-            const currentTransKey = latestTurn ? `turn-${latestTurn.turn_index}` : 'opening';
+              ? t.sprechen.daily.statusThinking
+              : 'Tinglayapman...';
+            const currentEmotion = dailySession.persona.default_emotion || 'happy';
+            const voiceGender: 'male' | 'female' =
+              dailySession.voice_gender === 'female' ? 'female' : 'male';
+            const modeLabel =
+              dailySession.dialogue_mode === 'free_chat'
+                ? t.sprechen.daily.modeFreeChatTitle
+                : dailySession.dialogue_mode === 'grammar_topic'
+                ? t.sprechen.daily.modeGrammarTitle
+                : dailySession.dialogue_mode === 'exam_prep'
+                ? t.sprechen.daily.modeExamPrepTitle
+                : t.sprechen.daily.modeMissionTitle;
+
+            const startLiveCall = async () => {
+              setDailyError('');
+              stopDailySpeech();
+              liveClientRef.current?.stop();
+              setLiveHistory([]);
+              setLiveMicLevel(0);
+              setTimeWarningMsg('');
+              setLiveStreamingUser('');
+              setLiveStreamingModel('');
+              setShowCallHelpers(false);
+              setDailyElapsedSec(0);
+              setDailyCallStarted(true);
+              setLiveStatus('connecting');
+
+              const client = new DailyLiveCallClient({
+                onStatusChange: (s) => {
+                  setLiveStatus(s);
+                  if (s !== 'listening') {
+                    setLiveMicLevel(0);
+                  }
+                },
+                onReadyMeta: (meta) => {
+                  if (meta.max_duration_sec) {
+                    setMaxCallSec(meta.max_duration_sec);
+                  }
+                },
+                onTimeWarning: (_secLeft, msg) => {
+                  setTimeWarningMsg(msg);
+                },
+                onTimeLimitReached: (_dur, msg) => {
+                  setTimeWarningMsg(msg);
+                  setLiveStatus('idle');
+                  setLiveMicLevel(0);
+                  void handleCompleteDailySession();
+                },
+                onQuotaExceeded: (msg) => {
+                  setDailyError(msg);
+                  setDailyCallStarted(false);
+                  setLiveStatus('idle');
+                  setLiveMicLevel(0);
+                  void fetchMyQuota().then(setQuota).catch(() => {});
+                },
+                onMicLevel: (rms) => {
+                  const now = performance.now();
+                  if (now - lastMicUpdateRef.current >= 90) {
+                    lastMicUpdateRef.current = now;
+                    setLiveMicLevel(rms);
+                  }
+                },
+                onUserTranscript: (tx) => setLiveStreamingUser(tx),
+                onModelTranscript: (tx) => setLiveStreamingModel(tx),
+                onTurnComplete: (userText, modelText) => {
+                  setLiveStreamingUser('');
+                  setLiveStreamingModel('');
+                  setLiveHistory((prev) => {
+                    const next = [...prev];
+                    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                    if (userText) {
+                      next.unshift({ id: `u-${stamp}`, role: 'user', text: userText });
+                    }
+                    if (modelText) {
+                      next.unshift({ id: `m-${stamp}`, role: 'model', text: modelText });
+                    }
+                    return next.slice(0, 40);
+                  });
+                },
+                onTurnSaved: (payload) => {
+                  setDailySession((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          turn_count: payload.turn_count,
+                          xp_earned: payload.xp_earned,
+                          used_vocab_words: payload.used_vocab_words,
+                        }
+                      : prev
+                  );
+                },
+                onError: (msg) => {
+                  setDailyError(msg);
+                },
+              });
+              liveClientRef.current = client;
+              await client.start(dailySession.session_id, apiLocale);
+            };
 
             return (
-              <div className="stack-md">
-                {/* Compact Header & Goals Progress */}
-                <div
-                  className="panel stack-sm"
-                  style={{
-                    borderRadius: '14px',
-                    borderTop: `3px solid ${dailySession.persona.theme_color}`,
-                  }}
-                >
-                  <div className="row-between" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
-                    <div className="row-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
-                      <span
-                        className="tag font-mono"
-                        style={{
-                          backgroundColor: dailySession.persona.tint_color,
-                          color: dailySession.persona.theme_color,
-                          borderColor: `${dailySession.persona.theme_color}40`,
-                          fontWeight: 700,
-                        }}
-                      >
-                        {dailySession.learner_level} → {dailySession.target_reply_level}
-                      </span>
-                      <span className="tag font-mono" style={{ borderColor: 'var(--accent)', fontWeight: 700 }}>
-                        +{dailySession.xp_earned} XP
-                      </span>
-                      <span className="font-mono xs muted">
-                        {dailySession.turn_count}/{dailySession.max_turns} · {dailySession.mission.title}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      disabled={dailyBusy}
-                      onClick={() => {
-                        stopDailySpeech();
-                        setDailySession(null);
-                      }}
-                    >
-                      {t.sprechen.daily.changePersonaBtn}
-                    </button>
-                  </div>
+              <div
+                className="stack-md"
+                style={{ maxWidth: '780px', width: '100%', marginInline: 'auto' }}
+              >
+                {/* Minimal Top Bar: ← Personalar + Single Context Pill */}
+                <div className="row-between" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ borderRadius: '999px', backgroundColor: 'var(--surface)' }}
+                    disabled={dailyBusy}
+                    onClick={() => {
+                      liveClientRef.current?.stop();
+                      liveClientRef.current = null;
+                      setLiveStatus('idle');
+                      setLiveMicLevel(0);
+                      stopDailySpeech();
+                      setDailyCallStarted(false);
+                      setDailyTextOpen(false);
+                      setDailySession(null);
+                    }}
+                  >
+                    ← Personalar
+                  </button>
 
-                  {/* 3 Mission Goals Live Checklist */}
-                  <div className="grid-12" style={{ gap: '0.45rem' }}>
-                    {dailySession.mission.goals.map((goalText, gIdx) => {
-                      const done = dailySession.completed_goals.includes(gIdx);
-                      return (
-                        <div
-                          key={gIdx}
-                          className="col-4"
-                          style={{
-                            padding: '0.45rem 0.65rem',
-                            border: `1px solid ${done ? dailySession.persona.theme_color : 'var(--rule)'}`,
-                            backgroundColor: done ? dailySession.persona.tint_color : 'var(--surface-alt)',
-                            color: done ? dailySession.persona.theme_color : 'var(--ink)',
-                            borderRadius: '8px',
-                          }}
-                        >
-                          <span className="font-mono xs" style={{ fontWeight: 600 }}>
-                            {done ? '[✓]' : `[${gIdx + 1}]`} {goalText}
-                          </span>
-                        </div>
-                      );
-                    })}
+                  <div
+                    className="tag"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      padding: '0.4rem 0.9rem',
+                      gap: '0.5rem',
+                      fontSize: '0.76rem',
+                    }}
+                  >
+                    <span>Deutsch</span>
+                    <span style={{ opacity: 0.4 }}>·</span>
+                    <span style={{ color: dailySession.persona.theme_color, fontWeight: 700 }}>
+                      {modeLabel}
+                    </span>
+                    <span style={{ opacity: 0.4 }}>·</span>
+                    <span>
+                      {dailySession.persona.name} ({dailySession.learner_level}→{dailySession.target_reply_level})
+                    </span>
                   </div>
                 </div>
 
-                {/* Animated Character Stage Centerpiece */}
+                {/* ONE Single Central White Card */}
                 <div
-                  className="panel stack-md"
+                  className="sw-stage-card"
                   style={{
-                    borderRadius: '18px',
-                    padding: '1.5rem 1.25rem',
-                    backgroundColor: '#FFFFFF',
-                    boxShadow: `0 12px 32px ${dailySession.persona.theme_color}12`,
+                    maxWidth: '780px',
+                    boxShadow: `0 20px 50px rgba(15, 23, 42, 0.06), 0 0 40px ${dailySession.persona.theme_color}14`,
                   }}
                 >
                   <AnimatedPersonaStage
                     personaId={dailySession.persona.id}
                     personaName={dailySession.persona.name}
                     roleLabel={dailySession.persona.role}
-                    voiceGender={dailySession.voice_gender === 'female' ? 'female' : 'male'}
+                    voiceGender={voiceGender}
                     voiceMaleLabel={t.sprechen.daily.voiceMale}
                     voiceFemaleLabel={t.sprechen.daily.voiceFemale}
                     stageState={stageState}
@@ -1491,518 +2024,376 @@ function SprechenContent() {
                     themeColor={dailySession.persona.theme_color}
                     tintColor={dailySession.persona.tint_color}
                     elapsedSec={dailyElapsedSec}
-                    timerLabel={t.sprechen.daily.timerLabel}
+                    timerLabel={`${t.sprechen.daily.timerLabel} (max ${Math.floor(maxCallSec / 60)}:00)`}
                     statusLabel={statusLabel}
+                    showTimer={dailyCallStarted}
+                    micLevel={liveStatus === 'listening' ? liveMicLevel : 0}
                   />
 
-                  {/* Bilingual Current Turn Bubble: Uzbek Reaction/Intro + Spoken German */}
-                  <div
-                    className="stack-xs"
-                    style={{
-                      padding: '1rem 1.15rem',
-                      borderRadius: '14px',
-                      backgroundColor: dailySession.persona.tint_color,
-                      border: `1px solid ${dailySession.persona.theme_color}30`,
-                    }}
-                  >
-                    {currentLocalIntroOrReaction && (
-                      <p className="small" style={{ color: '#1E293B', lineHeight: 1.5, fontWeight: 500 }}>
-                        {currentLocalIntroOrReaction}
-                      </p>
-                    )}
+                  {timeWarningMsg && (
                     <div
-                      className="row-between"
-                      style={{ gap: '0.75rem', alignItems: 'flex-start', paddingTop: '0.25rem' }}
+                      role="status"
+                      style={{
+                        maxWidth: '520px',
+                        width: '100%',
+                        marginInline: 'auto',
+                        padding: '0.6rem 0.9rem',
+                        borderRadius: '12px',
+                        backgroundColor: 'var(--amber-tint)',
+                        border: '1px solid var(--amber)',
+                        color: 'var(--amber)',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                      }}
                     >
-                      <p
-                        lang="de"
-                        className="font-serif"
-                        style={{ fontSize: '1.12rem', fontWeight: 600, color: '#0F172A', flex: 1 }}
-                      >
-                        {currentGermanSpeech}
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        style={{ whiteSpace: 'nowrap', backgroundColor: '#FFFFFF' }}
-                        onClick={() =>
-                          speakDailyGerman(currentGermanSpeech, dailySession.persona.tts_rate)
-                        }
-                      >
-                        {t.sprechen.daily.listeningBtn}
-                      </button>
+                      {timeWarningMsg}
                     </div>
-                    <div className="row-wrap" style={{ gap: '0.75rem', alignItems: 'center' }}>
-                      {currentTranslation && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenTranslations((prev) => ({
-                              ...prev,
-                              [currentTransKey]: !prev[currentTransKey],
-                            }))
-                          }
-                          style={{
-                            border: 'none',
-                            background: 'none',
-                            padding: 0,
-                            color: dailySession.persona.theme_color,
-                            fontSize: '0.78rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            textDecoration: 'underline',
-                          }}
-                        >
-                          {openTranslations[currentTransKey]
-                            ? t.sprechen.daily.hideTranslationBtn
-                            : t.sprechen.daily.showTranslationBtn}
-                        </button>
-                      )}
-                      {!latestTurn && (
-                        <span className="xs muted">{dailySession.opening_hint}</span>
-                      )}
-                    </div>
-                    {openTranslations[currentTransKey] && currentTranslation && (
-                      <p
-                        className="xs"
+                  )}
+
+                  {/* Call-Only Scaffolding Cards (collapsed behind toggle pill for clean focus) */}
+                  {dailyCallStarted &&
+                    (dailySession.recommended_vocab.length > 0 ||
+                      dailySession.fluency_helpers.length > 0) && (
+                      <div
+                        className="stack-xs"
                         style={{
-                          padding: '0.5rem 0.75rem',
-                          borderRadius: '8px',
-                          backgroundColor: '#FFFFFF',
-                          color: '#334155',
+                          width: '100%',
+                          maxWidth: '580px',
+                          marginInline: 'auto',
+                          alignItems: 'center',
                         }}
                       >
-                        {currentTranslation}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Amber Recommended Target-Level Words Card (+10 XP) */}
-                  {dailySession.recommended_vocab.length > 0 && (
-                    <div
-                      className="stack-xs"
-                      style={{
-                        padding: '0.9rem 1rem',
-                        borderRadius: '14px',
-                        backgroundColor: '#FEF9E7',
-                        border: '1px solid #FDE68A',
-                      }}
-                    >
-                      <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <span
-                          className="font-mono"
-                          style={{ fontSize: '0.72rem', fontWeight: 700, color: '#92400E' }}
-                        >
-                          {t.sprechen.daily.vocabCardTitlePrefix} {dailySession.target_reply_level}{' '}
-                          SO‘ZLAR (DEUTSCH)
-                        </span>
-                        <span
-                          className="font-mono"
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setShowCallHelpers((prev) => !prev)}
                           style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            padding: '0.2rem 0.6rem',
                             borderRadius: '999px',
-                            backgroundColor: '#FDE68A',
-                            color: '#78350F',
+                            border: '1px solid var(--rule)',
+                            backgroundColor: 'var(--surface-alt)',
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
                           }}
                         >
-                          {t.sprechen.daily.vocabBonusBadge}
-                        </span>
-                      </div>
-                      <div className="row-wrap" style={{ gap: '0.5rem' }}>
-                        {dailySession.recommended_vocab.map((item) => {
-                          const used = dailySession.used_vocab_words.includes(item.word);
-                          return (
-                            <button
-                              key={item.word}
-                              type="button"
-                              onClick={() => {
-                                playGermanAudio(item.word, undefined, 0.92);
-                                setDailyInput((prev) =>
-                                  prev.toLowerCase().includes(item.word.toLowerCase())
-                                    ? prev
-                                    : `${prev}${prev.trim() ? ' ' : ''}${item.word}`
-                                );
-                              }}
-                              style={{
-                                padding: '0.38rem 0.78rem',
-                                borderRadius: '999px',
-                                border: used ? '1.5px solid #059669' : '1px solid #FCD34D',
-                                backgroundColor: used ? '#D1FAE5' : '#FFFFFF',
-                                color: used ? '#065F46' : '#78350F',
-                                fontSize: '0.82rem',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              <strong>{used ? `✓ ${item.word}` : item.word}</strong>{' '}
-                              <span style={{ opacity: 0.8 }}>({item.translation})</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                          {showCallHelpers
+                            ? locale === 'ru'
+                              ? 'Скрыть подсказки'
+                              : locale === 'de'
+                                ? 'Hilfen ausblenden'
+                                : 'Yopish'
+                            : locale === 'ru'
+                              ? `Подсказки (${dailySession.recommended_vocab.length + dailySession.fluency_helpers.length})`
+                              : locale === 'de'
+                                ? `Hilfen (${dailySession.recommended_vocab.length + dailySession.fluency_helpers.length})`
+                                : `Yordamchi so‘zlar (${dailySession.recommended_vocab.length + dailySession.fluency_helpers.length})`}
+                        </button>
 
-                  {/* Cool Slate Fluency Helpers Card */}
-                  {dailySession.fluency_helpers.length > 0 && (
-                    <div
-                      className="stack-xs"
-                      style={{
-                        padding: '0.9rem 1rem',
-                        borderRadius: '14px',
-                        backgroundColor: '#F8FAFC',
-                        border: '1px solid #E2E8F0',
-                      }}
-                    >
-                      <span
-                        className="font-mono"
-                        style={{ fontSize: '0.72rem', fontWeight: 700, color: '#3730A3' }}
-                      >
-                        {t.sprechen.daily.fluencyHelpersTitle}
-                      </span>
-                      <div className="row-wrap" style={{ gap: '0.45rem' }}>
-                        {dailySession.fluency_helpers.map((fh) => (
-                          <button
-                            key={fh.de}
-                            type="button"
-                            title={fh.translation}
-                            onClick={() =>
-                              setDailyInput((prev) =>
-                                prev.trim() ? `${prev} ${fh.de}` : `${fh.de} `
-                              )
-                            }
-                            style={{
-                              padding: '0.35rem 0.72rem',
-                              borderRadius: '999px',
-                              border: '1px solid #CBD5E1',
-                              backgroundColor: '#FFFFFF',
-                              color: '#1E293B',
-                              fontSize: '0.8rem',
-                              fontWeight: 500,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {fh.de}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Mission Redemittel Rescue Drawer */}
-                  <div className="stack-xs">
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={() => setRedemittelOpen((o) => !o)}
-                    >
-                      {redemittelOpen
-                        ? t.sprechen.daily.redemittelCloseBtn
-                        : t.sprechen.daily.redemittelBtn}
-                    </button>
-
-                    {redemittelOpen && (
-                      <div className="stack-xs" style={{ paddingTop: '0.25rem' }}>
-                        {dailySession.rescue_redemittel.map((r, idx) => (
-                          <div
-                            key={idx}
-                            className="row-between"
-                            style={{
-                              padding: '0.6rem 0.8rem',
-                              border: '1px solid var(--rule)',
-                              backgroundColor: 'var(--surface-alt)',
-                              borderRadius: '8px',
-                              gap: '0.75rem',
-                              flexWrap: 'wrap',
-                            }}
-                          >
-                            <div className="stack-xs" style={{ flex: 1, minWidth: '200px' }}>
-                              <span lang="de" className="small" style={{ fontWeight: 600 }}>
-                                {r.de}
-                              </span>
-                              <span className="xs muted">{r.translation}</span>
-                            </div>
-                            <div className="row-wrap" style={{ gap: '0.4rem' }}>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => speakDailyGerman(r.de, 0.92)}
-                              >
-                                {t.sprechen.daily.listeningBtn}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-dark btn-sm"
-                                onClick={() => {
-                                  setDailyInput(r.de);
-                                  setRedemittelOpen(false);
+                        {showCallHelpers && (
+                          <div className="stack-sm" style={{ width: '100%' }}>
+                            {dailySession.recommended_vocab.length > 0 && (
+                              <div
+                                className="stack-xs"
+                                style={{
+                                  padding: '0.8rem 0.95rem',
+                                  borderRadius: '14px',
+                                  backgroundColor: '#FEF9E7',
+                                  border: '1px solid #FDE68A',
                                 }}
                               >
-                                {t.sprechen.daily.usePhraseBtn}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                                <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                                  <span
+                                    className="font-mono"
+                                    style={{ fontSize: '0.68rem', fontWeight: 700, color: '#92400E' }}
+                                  >
+                                    {t.sprechen.daily.vocabCardTitlePrefix} {dailySession.target_reply_level}{' '}
+                                    SO‘ZLAR (DEUTSCH)
+                                  </span>
+                                  <span
+                                    className="font-mono"
+                                    style={{
+                                      fontSize: '0.66rem',
+                                      fontWeight: 700,
+                                      padding: '0.16rem 0.5rem',
+                                      borderRadius: '999px',
+                                      backgroundColor: '#FDE68A',
+                                      color: '#78350F',
+                                    }}
+                                  >
+                                    {t.sprechen.daily.vocabBonusBadge}
+                                  </span>
+                                </div>
+                                <div className="row-wrap" style={{ gap: '0.4rem' }}>
+                                  {dailySession.recommended_vocab.map((item) => {
+                                    const used = dailySession.used_vocab_words.includes(item.word);
+                                    return (
+                                      <button
+                                        key={item.word}
+                                        type="button"
+                                        onClick={() => {
+                                          playGermanAudio(item.word, undefined, 0.92);
+                                        }}
+                                        style={{
+                                          padding: '0.32rem 0.68rem',
+                                          borderRadius: '10px',
+                                          border: used ? '1.5px solid #059669' : '1px solid #FCD34D',
+                                          backgroundColor: used ? '#D1FAE5' : '#FFFFFF',
+                                          color: used ? '#065F46' : '#78350F',
+                                          fontSize: '0.78rem',
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <strong>{used ? `✓ ${item.word}` : item.word}</strong>{' '}
+                                        <span style={{ opacity: 0.8 }}>({item.translation})</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
 
-                  {/* Voice & Text Reply Controls + Central Red Hang-Up Button */}
-                  <div className="stack-sm" style={{ paddingTop: '0.25rem' }}>
-                    {dailyListening && (
-                      <div className="stack-xs">
-                        <AcousticWaveform active samples={dailySamples} height={44} label="Daily voice waveform" />
-                        {dailyInterim && (
-                          <p lang="de" className="small muted">
-                            {dailyInterim}
-                          </p>
+                            {dailySession.fluency_helpers.length > 0 && (
+                              <div
+                                className="stack-xs"
+                                style={{
+                                  padding: '0.8rem 0.95rem',
+                                  borderRadius: '14px',
+                                  backgroundColor: '#F8FAFC',
+                                  border: '1px solid #E2E8F0',
+                                }}
+                              >
+                                <span
+                                  className="font-mono"
+                                  style={{ fontSize: '0.68rem', fontWeight: 700, color: '#3730A3' }}
+                                >
+                                  {t.sprechen.daily.fluencyHelpersTitle}
+                                </span>
+                                <div className="row-wrap" style={{ gap: '0.4rem' }}>
+                                  {dailySession.fluency_helpers.map((fh) => (
+                                    <button
+                                      key={fh.de}
+                                      type="button"
+                                      title={fh.translation}
+                                      onClick={() => {
+                                        playGermanAudio(fh.de, undefined, 0.94);
+                                      }}
+                                      style={{
+                                        padding: '0.3rem 0.65rem',
+                                        borderRadius: '10px',
+                                        border: '1px solid #C7D2FE',
+                                        backgroundColor: '#EEF2FF',
+                                        color: '#312E81',
+                                        fontSize: '0.76rem',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      {fh.de}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
 
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void submitDailyTurn(dailyInput);
-                      }}
-                      className="row-wrap"
-                      style={{ gap: '0.5rem', alignItems: 'stretch' }}
-                    >
-                      {speechSupported && (
+                  {/* Single Centered 80px Circular Button (Mic before call → Rose Hang-Up during call) */}
+                  {!dailyCallStarted ? (
+                    <div className="sw-call-controls">
+                      <div className="sw-call-action">
                         <button
                           type="button"
-                          className={dailyListening ? 'btn btn-primary' : 'btn btn-dark'}
                           disabled={dailyBusy}
-                          onClick={handleToggleDailyVoice}
-                          style={{ borderRadius: '10px' }}
+                          onClick={() => void startLiveCall()}
+                          aria-label="Boshlash uchun bosing"
+                          className="sw-call-circle-btn sw-call-circle-mic"
                         >
-                          {dailyListening
-                            ? t.sprechen.daily.micTapToStop
-                            : t.sprechen.daily.micTapToSpeak}
+                          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <rect x="9" y="2" width="6" height="12" rx="3" stroke="currentColor" strokeWidth="2.2" />
+                            <path d="M5 10v2a7 7 0 0 0 14 0v-2" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                            <line x1="12" y1="19" x2="12" y2="22" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                          </svg>
                         </button>
-                      )}
-                      <input
-                        type="text"
-                        lang="de"
-                        className="input"
-                        style={{ flex: '1 1 240px', borderRadius: '10px' }}
-                        value={dailyInput}
-                        onChange={(e) => setDailyInput(e.target.value)}
-                        placeholder={t.sprechen.daily.inputPlaceholder}
-                        disabled={dailyBusy || dailySession.turn_count >= dailySession.max_turns}
-                      />
-                      <button
-                        type="submit"
-                        disabled={
-                          dailyBusy ||
-                          !dailyInput.trim() ||
-                          dailySession.turn_count >= dailySession.max_turns
-                        }
-                        style={{
-                          padding: '0.65rem 1.15rem',
-                          borderRadius: '10px',
-                          border: 'none',
-                          backgroundColor: dailySession.persona.theme_color,
-                          color: '#FFFFFF',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {dailyBusy ? '...' : t.sprechen.daily.sendBtn}
-                      </button>
-                    </form>
-
-                    {/* Red Circular Hang-Up Button */}
-                    <div
-                      className="stack-xs"
-                      style={{ alignItems: 'center', paddingTop: '0.75rem' }}
-                    >
-                      <button
-                        type="button"
-                        disabled={dailyBusy}
-                        onClick={handleCompleteDailySession}
-                        aria-label={t.sprechen.daily.hangUpLabel}
-                        style={{
-                          width: '62px',
-                          height: '62px',
-                          borderRadius: '999px',
-                          border: 'none',
-                          backgroundColor: '#E11D48',
-                          color: '#FFFFFF',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          boxShadow: '0 8px 24px rgba(225, 29, 72, 0.35)',
-                        }}
-                      >
-                        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path
-                            d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                        </svg>
-                      </button>
-                      <span className="xs muted">{t.sprechen.daily.hangUpLabel}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* SUHBAT FEEDBACK TARIXI */}
-                <div className="panel stack-md" style={{ borderRadius: '16px' }}>
-                  <span className="kicker">{t.sprechen.daily.feedbackHistoryTitle}</span>
-
-                  {dailySession.turns.length === 0 ? (
-                    <div
-                      className="stack-xs"
-                      style={{
-                        padding: '0.9rem 1rem',
-                        borderRadius: '12px',
-                        backgroundColor: 'var(--surface-alt)',
-                        border: '1px solid var(--rule)',
-                      }}
-                    >
-                      <strong className="small" style={{ color: '#4338CA' }}>
-                        {dailySession.persona.name} Intro
-                      </strong>
-                      {dailySession.opening_intro_local && (
-                        <p className="small">{dailySession.opening_intro_local}</p>
-                      )}
-                      <p lang="de" className="small muted">
-                        {dailySession.opening_de}
-                      </p>
+                        <span className="small" style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                          Boshlash uchun bosing
+                        </span>
+                      </div>
                     </div>
                   ) : (
-                    [...dailySession.turns].reverse().map((turn) => (
-                      <div key={turn.turn_index} className="stack-sm">
-                        {/* Learner Utterance & Micro-Feedback */}
-                        <div
-                          className="stack-xs"
+                    <div className="stack-sm" style={{ alignItems: 'center' }}>
+                      <div className="sw-call-controls">
+                        <div className="sw-call-action">
+                          <button
+                            type="button"
+                            disabled={dailyBusy}
+                            onClick={handleCompleteDailySession}
+                            aria-label={t.sprechen.daily.hangUpLabel}
+                            className="sw-call-circle-btn sw-call-circle-hangup"
+                          >
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <path
+                                d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                              <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                            </svg>
+                          </button>
+                          <span className="xs muted" style={{ fontWeight: 600 }}>
+                            {t.sprechen.daily.hangUpLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Subtle Optional Text Input Toggle */}
+                      {!dailyTextOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => setDailyTextOpen(true)}
+                          className="btn btn-ghost btn-sm"
+                          style={{ borderRadius: '999px', fontSize: '0.78rem' }}
+                        >
+                          {t.sprechen.textFallbackToggle}
+                        </button>
+                      ) : (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const cleaned = dailyInput.trim();
+                            if (!cleaned) return;
+                            setDailyInput('');
+                            if (liveClientRef.current) {
+                              liveClientRef.current.sendText(cleaned);
+                            } else {
+                              void submitDailyTurn(cleaned);
+                            }
+                          }}
+                          className="row-wrap"
                           style={{
-                            padding: '0.85rem 1rem',
-                            border: '1px solid var(--rule)',
-                            borderLeft: `3px solid ${dailySession.persona.theme_color}`,
-                            borderRadius: '10px',
+                            width: '100%',
+                            maxWidth: '580px',
+                            gap: '0.5rem',
+                            alignItems: 'stretch',
+                            paddingTop: '0.25rem',
                           }}
                         >
-                          <div className="row-between">
-                            <span className="font-mono xs muted">
-                              #{turn.turn_index} · {t.sprechen.speakerLearner}
-                            </span>
-                            <span className="font-mono xs" style={{ color: dailySession.persona.theme_color, fontWeight: 700 }}>
-                              +{turn.xp_delta} XP
-                            </span>
-                          </div>
-                          <p lang="de" className="small" style={{ fontWeight: 600 }}>
-                            {turn.learner_text_de}
-                          </p>
+                          <input
+                            type="text"
+                            className="input"
+                            style={{ flex: '1 1 220px', borderRadius: '12px' }}
+                            value={dailyInput}
+                            onChange={(e) => setDailyInput(e.target.value)}
+                            placeholder="O‘zbekcha yoki nemischa yozing..."
+                            disabled={dailyBusy}
+                          />
+                          <button
+                            type="submit"
+                            disabled={dailyBusy || !dailyInput.trim()}
+                            style={{
+                              padding: '0.65rem 1.2rem',
+                              borderRadius: '12px',
+                              border: 'none',
+                              backgroundColor: dailySession.persona.theme_color,
+                              color: '#FFFFFF',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {t.sprechen.daily.sendBtn}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
 
+                  {/* SUHBAT FEEDBACK TARIXI inside the SAME white card */}
+                  {dailyCallStarted && (liveHistory.length > 0 || liveStreamingModel || liveStreamingUser) && (
+                    <div
+                      style={{
+                        width: '100%',
+                        maxWidth: '580px',
+                        marginInline: 'auto',
+                        borderTop: '1px solid var(--rule)',
+                        paddingTop: '1.25rem',
+                      }}
+                      className="stack-sm"
+                    >
+                      <div className="row-between">
+                        <span className="kicker">{t.sprechen.daily.feedbackHistoryTitle}</span>
+                        {dailySession.xp_earned > 0 && (
+                          <span className="tag tag-accent font-mono">+{dailySession.xp_earned} XP</span>
+                        )}
+                      </div>
+
+                      <div
+                        className="stack-xs"
+                        style={{ maxHeight: '280px', overflowY: 'auto', paddingRight: '0.25rem' }}
+                      >
+                        {liveStreamingModel && (
                           <div
                             className="stack-xs"
                             style={{
-                              marginTop: '0.35rem',
-                              padding: '0.65rem 0.85rem',
-                              borderRadius: '8px',
-                              backgroundColor: turn.micro_feedback.is_natural
-                                ? '#F0FDF4'
-                                : 'var(--accent-tint)',
-                              border: `1px solid ${
-                                turn.micro_feedback.is_natural ? '#BBF7D0' : 'var(--accent)'
-                              }`,
+                              padding: '0.85rem 1rem',
+                              borderRadius: '16px',
+                              backgroundColor: '#EEF2FF',
+                              border: '1px solid #C7D2FE',
                             }}
                           >
-                            <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-                              <span
-                                className="font-mono xs"
-                                style={{
-                                  fontWeight: 700,
-                                  color: turn.micro_feedback.is_natural ? '#15803D' : 'var(--accent)',
-                                }}
-                              >
-                                {turn.micro_feedback.is_natural
-                                  ? t.sprechen.daily.naturalBadge
-                                  : `${t.sprechen.daily.fixBadge}${
-                                      turn.micro_feedback.issue_tag
-                                        ? ` · ${turn.micro_feedback.issue_tag}`
-                                        : ''
-                                    }`}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-outline btn-sm"
-                                onClick={() =>
-                                  speakDailyGerman(
-                                    turn.micro_feedback.is_natural && turn.micro_feedback.b2_upgrade_de
-                                      ? turn.micro_feedback.b2_upgrade_de
-                                      : turn.micro_feedback.corrected_de,
-                                    0.94
-                                  )
-                                }
-                              >
-                                {t.sprechen.daily.listeningBtn}
-                              </button>
-                            </div>
-                            {!turn.micro_feedback.is_natural && (
-                              <p lang="de" className="small" style={{ fontWeight: 600 }}>
-                                {t.sprechen.daily.naturalVariantLabel}: {turn.micro_feedback.corrected_de}
-                              </p>
-                            )}
-                            {turn.micro_feedback.is_natural && turn.micro_feedback.b2_upgrade_de && (
-                              <p lang="de" className="small" style={{ fontWeight: 500 }}>
-                                {t.sprechen.daily.b2UpgradeLabel}: {turn.micro_feedback.b2_upgrade_de}
-                              </p>
-                            )}
-                            <p className="xs muted">{turn.micro_feedback.explanation}</p>
-                          </div>
-                        </div>
-
-                        {/* Bilingual Persona Reply History Item */}
-                        <div
-                          className="stack-xs"
-                          style={{
-                            padding: '0.85rem 1rem',
-                            borderRadius: '10px',
-                            backgroundColor: dailySession.persona.tint_color,
-                            border: `1px solid ${dailySession.persona.theme_color}25`,
-                          }}
-                        >
-                          <div className="row-between">
-                            <span
-                              className="font-mono xs"
-                              style={{ color: dailySession.persona.theme_color, fontWeight: 700 }}
-                            >
-                              {dailySession.persona.name} Feedback
+                            <span className="xs" style={{ fontWeight: 700, color: dailySession.persona.theme_color }}>
+                              {dailySession.persona.name} AI Feedback
                             </span>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() =>
-                                speakDailyGerman(turn.persona_reply_de, dailySession.persona.tts_rate)
-                              }
-                            >
-                              {t.sprechen.daily.listeningBtn}
-                            </button>
-                          </div>
-                          {turn.persona_reaction_local && (
-                            <p className="small" style={{ color: '#1E293B' }}>
-                              {turn.persona_reaction_local}
+                            <p className="small" style={{ color: '#0F172A', lineHeight: 1.55 }}>
+                              {liveStreamingModel}
                             </p>
-                          )}
-                          <p lang="de" className="font-serif small" style={{ fontWeight: 600 }}>
-                            {turn.persona_reply_de}
-                          </p>
-                          {turn.persona_reply_translation && (
-                            <p className="xs muted">{turn.persona_reply_translation}</p>
-                          )}
-                        </div>
+                          </div>
+                        )}
+
+                        {liveStreamingUser && (
+                          <div
+                            className="stack-xs"
+                            style={{
+                              padding: '0.75rem 1rem',
+                              borderRadius: '14px',
+                              backgroundColor: '#F1F5F9',
+                              border: '1px solid #CBD5E1',
+                            }}
+                          >
+                            <span className="xs muted" style={{ fontWeight: 700 }}>Siz</span>
+                            <p className="small muted">{liveStreamingUser}</p>
+                          </div>
+                        )}
+
+                        {liveHistory.map((item) => (
+                          <div
+                            key={item.id}
+                            className="stack-xs"
+                            style={{
+                              padding: '0.9rem 1rem',
+                              borderRadius: '16px',
+                              backgroundColor: item.role === 'model' ? '#F8FAFC' : '#FFFFFF',
+                              border: '1px solid #E2E8F0',
+                            }}
+                          >
+                            <span
+                              className="xs"
+                              style={{
+                                fontWeight: 700,
+                                color: item.role === 'model' ? dailySession.persona.theme_color : 'var(--ink-muted)',
+                              }}
+                            >
+                              {item.role === 'model' ? `${dailySession.persona.name} AI Feedback` : 'Siz'}
+                            </span>
+                            <p className="small" style={{ color: '#0F172A', lineHeight: 1.55 }}>
+                              {item.text}
+                            </p>
+                          </div>
+                        ))}
                       </div>
-                    ))
+                    </div>
                   )}
                 </div>
               </div>
@@ -2082,45 +2473,184 @@ function SprechenContent() {
       {activeTab === 'exam' && (
         <div className="stack-lg">
           {/* Exam Topic Selector + Level */}
-          <section className="panel stack-sm">
-            <div className="row-between" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
+          <section className="stack-sm">
+            <div className="row-between" style={{ gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
               <span className="kicker">{t.sprechen.examTopicLabel}</span>
               <div className="lang-switch" role="group" aria-label="Level selection">
-                {(['B1', 'B2'] as const).map((lv) => (
-                  <button
-                    key={lv}
-                    type="button"
-                    className="lang-btn"
-                    aria-pressed={level === lv}
-                    disabled={sessionActive}
-                    onClick={() => {
-                      setLevel(lv);
-                      const firstMatch = EXAM_TOPICS.find((tp) => tp.level === lv);
-                      if (firstMatch) setSelectedTopicId(firstMatch.id);
-                    }}
-                  >
-                    {lv}
-                  </button>
-                ))}
+                {(['A1', 'A2', 'B1', 'B2'] as const).map((lv) => {
+                  const count = allExamTopics.filter((tp) => tp.level === lv).length;
+                  return (
+                    <button
+                      key={lv}
+                      type="button"
+                      className="lang-btn"
+                      aria-pressed={level === lv}
+                      disabled={sessionActive}
+                      onClick={() => {
+                        setLevel(lv);
+                        const firstMatch = allExamTopics.find((tp) => tp.level === lv);
+                        if (firstMatch) setSelectedTopicId(firstMatch.id);
+                      }}
+                    >
+                      {lv} ({count})
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="row-wrap" style={{ gap: '0.5rem' }}>
-              {EXAM_TOPICS.map((tp) => (
-                <button
-                  key={tp.id}
-                  type="button"
-                  disabled={sessionActive}
-                  className={selectedTopicId === tp.id ? 'btn btn-dark btn-sm' : 'btn btn-outline btn-sm'}
-                  onClick={() => {
-                    setSelectedTopicId(tp.id);
-                    setLevel(tp.level);
-                  }}
-                >
-                  [{tp.level}] {tp.title}
-                </button>
-              ))}
+            <div className="sw-exam-topic-grid">
+              {allExamTopics
+                .filter((tp) => tp.level === level)
+                .map((tp, idx) => {
+                  const isSelected = selectedTopicId === tp.id;
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      disabled={sessionActive}
+                      aria-pressed={isSelected}
+                      className={`sw-exam-topic-card${tp.isNew ? ' is-new' : ''}${isSelected ? ' is-selected' : ''}`}
+                      onClick={() => {
+                        setSelectedTopicId(tp.id);
+                        setLevel(tp.level);
+                      }}
+                    >
+                      <div className="stack-xs" style={{ width: '100%' }}>
+                        <div className="row-between" style={{ alignItems: 'center', gap: '0.4rem' }}>
+                          <span
+                            className="font-mono xs"
+                            style={{
+                              fontWeight: 700,
+                              opacity: isSelected ? 0.85 : 0.72,
+                            }}
+                          >
+                            MOCK {String(idx + 1).padStart(2, '0')} · {tp.level}
+                          </span>
+                          <div className="row-wrap" style={{ gap: '0.35rem', alignItems: 'center' }}>
+                            {tp.isNew && (
+                              <span
+                                className="font-mono"
+                                style={{
+                                  fontSize: '0.6rem',
+                                  fontWeight: 800,
+                                  padding: '0.1rem 0.42rem',
+                                  borderRadius: '4px',
+                                  backgroundColor: 'var(--accent)',
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                YANGI
+                              </span>
+                            )}
+                            {isSelected && (
+                              <span
+                                className="font-mono"
+                                style={{
+                                  fontSize: '0.6rem',
+                                  fontWeight: 800,
+                                  padding: '0.1rem 0.42rem',
+                                  borderRadius: '4px',
+                                  backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                                  color: 'inherit',
+                                }}
+                              >
+                                TANLANDI
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <strong className="small" style={{ fontWeight: 800, lineHeight: 1.35 }}>
+                          {tp.title}
+                        </strong>
+
+                        <span lang="de" className="sw-exam-topic-preview">
+                          {tp.introDe}
+                        </span>
+                      </div>
+
+                      <div
+                        className="row-between"
+                        style={{
+                          width: '100%',
+                          paddingTop: '0.6rem',
+                          borderTop: isSelected
+                            ? '1px solid rgba(255, 255, 255, 0.16)'
+                            : '1px solid var(--rule)',
+                        }}
+                      >
+                        <span className="font-mono xs" style={{ opacity: 0.75 }}>
+                          Teil 1–3 · AI-imtihonchi
+                        </span>
+                        <span
+                          className="font-mono xs"
+                          style={{
+                            fontWeight: 700,
+                            color: isSelected ? '#F5B7AB' : 'var(--accent)',
+                          }}
+                        >
+                          {isSelected ? 'Faol' : 'Tanlash →'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
+
+            {/* Structured Teil 1 / Teil 2 / Teil 3 Guide Card */}
+            {(() => {
+              const activeTopic =
+                allExamTopics.find((tp) => tp.id === selectedTopicId) ??
+                allExamTopics.find((tp) => tp.level === level) ??
+                EXAM_TOPICS[0];
+              return (
+                <div className="panel stack-sm" style={{ borderLeft: '3px solid var(--accent)' }}>
+                  <div className="row-between row-wrap" style={{ gap: '0.5rem', alignItems: 'center' }}>
+                    <span className="kicker kicker-accent">
+                      {activeTopic.level} · IMTIHON BOSQICHLARI (TEIL 1–{activeTopic.parts.length})
+                    </span>
+                    <span className="xs font-mono muted">{activeTopic.title}</span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    {activeTopic.parts.map((part) => (
+                      <div
+                        key={part.label}
+                        className="rule-all stack-xs"
+                        style={{
+                          padding: '0.75rem',
+                          borderRadius: '10px',
+                          backgroundColor: 'var(--surface-alt)',
+                        }}
+                      >
+                        <div className="row-between" style={{ gap: '0.4rem', alignItems: 'center' }}>
+                          <span className="font-mono xs" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                            {part.label}
+                          </span>
+                          <span className="font-mono xs muted">{part.duration}</span>
+                        </div>
+                        <strong className="small" style={{ lineHeight: 1.3 }}>
+                          {part.title}
+                        </strong>
+                        <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'grid', gap: '0.2rem' }}>
+                          {part.points.map((pt) => (
+                            <li key={pt} className="xs muted" style={{ lineHeight: 1.35 }}>
+                              {pt}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           {/* Pre-flight Check & Mode Selector */}
@@ -2162,7 +2692,7 @@ function SprechenContent() {
                 label="Live microphone acoustic waveform"
               />
 
-              <div className="row-wrap">
+              <div className="row-wrap sw-mobile-sticky-bar">
                 <button
                   type="button"
                   className="btn btn-outline"

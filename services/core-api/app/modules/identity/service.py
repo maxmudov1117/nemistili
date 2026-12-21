@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -34,6 +35,7 @@ from app.modules.identity.providers import (
     sms_adapter,
     verify_google_id_token,
     verify_telegram_login_hash,
+    verify_telegram_webapp_init_data,
 )
 from app.modules.identity.schemas import (
     OTPRequestResponse,
@@ -43,6 +45,39 @@ from app.modules.identity.schemas import (
 )
 
 logger = get_logger("sprachwerk.identity.service")
+
+TELEGRAM_LINK_CODE_TTL_SECONDS = 300
+_telegram_link_codes: dict[str, dict] = {}
+
+
+def _purge_expired_link_codes() -> None:
+    now = time.monotonic()
+    expired = [k for k, v in _telegram_link_codes.items() if now > v["expires_at"]]
+    for k in expired:
+        _telegram_link_codes.pop(k, None)
+
+
+def create_telegram_link_code(user_id: uuid.UUID) -> tuple[str, int]:
+    """Generate a single-use 6-digit code valid for 5 minutes to bind a Telegram account."""
+    _purge_expired_link_codes()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    _telegram_link_codes[code] = {
+        "user_id": user_id,
+        "expires_at": time.monotonic() + TELEGRAM_LINK_CODE_TTL_SECONDS,
+    }
+    return code, TELEGRAM_LINK_CODE_TTL_SECONDS
+
+
+def consume_telegram_link_code(code: str) -> uuid.UUID | None:
+    """Validate and immediately consume a single-use Telegram account-linking code."""
+    _purge_expired_link_codes()
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return None
+    entry = _telegram_link_codes.pop(cleaned, None)
+    if not entry or time.monotonic() > entry["expires_at"]:
+        return None
+    return entry["user_id"]
 
 
 def _calculate_age(birth_date: date, today: date | None = None) -> int:
@@ -530,6 +565,95 @@ class IdentityService:
             ip_address=ip_address,
             user_agent=user_agent,
         )
+
+    async def login_with_telegram_miniapp(
+        self,
+        init_data: str,
+        link_code: str | None = None,
+        device_name: str = "Telegram Mini App",
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> TokenPairResponse:
+        tg_data = verify_telegram_webapp_init_data(init_data)
+        tg_id = tg_data["telegram_id"]
+        username = tg_data.get("username")
+
+        if link_code:
+            target_user_id = consume_telegram_link_code(link_code)
+            if not target_user_id:
+                raise AppError(
+                    code="INVALID_LINK_CODE",
+                    message="Bog'lash kodi noto'g'ri yoki muddati tugagan.",
+                    status_code=400,
+                )
+            target_user = await self.get_user_by_id(target_user_id)
+            if not target_user or target_user.is_deleted or not target_user.is_active:
+                raise AppError(code="USER_NOT_FOUND", message="Foydalanuvchi topilmadi.", status_code=404)
+
+            conflict_stmt = select(User).where(
+                User.telegram_id == tg_id,
+                User.id != target_user.id,
+                User.deleted_at.is_(None),
+            )
+            if (await self.db.execute(conflict_stmt)).scalar_one_or_none() is not None:
+                raise AppError(
+                    code="TELEGRAM_ALREADY_LINKED",
+                    message="Bu Telegram akkaunti boshqa doycha hisobiga allaqachon ulangan.",
+                    status_code=409,
+                )
+            target_user.telegram_id = tg_id
+            if username:
+                target_user.telegram_username = username
+            await self.db.flush()
+            return await self._create_session_and_tokens(
+                user=target_user,
+                device_name=device_name,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+
+        return await self.login_with_telegram_bot_user(
+            telegram_id=tg_id,
+            first_name=tg_data["first_name"],
+            last_name=tg_data["last_name"],
+            username=username,
+            device_name=device_name,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+    async def link_telegram_miniapp_to_user(
+        self,
+        current_user: User,
+        init_data: str,
+    ) -> User:
+        tg_data = verify_telegram_webapp_init_data(init_data)
+        tg_id = tg_data["telegram_id"]
+        username = tg_data.get("username")
+
+        if current_user.telegram_id == tg_id:
+            if username and current_user.telegram_username != username:
+                current_user.telegram_username = username
+                await self.db.flush()
+            return current_user
+
+        conflict_stmt = select(User).where(
+            User.telegram_id == tg_id,
+            User.id != current_user.id,
+            User.deleted_at.is_(None),
+        )
+        if (await self.db.execute(conflict_stmt)).scalar_one_or_none() is not None:
+            raise AppError(
+                code="TELEGRAM_ALREADY_LINKED",
+                message="Bu Telegram akkaunti boshqa doycha hisobiga allaqachon ulangan.",
+                status_code=409,
+            )
+
+        current_user.telegram_id = tg_id
+        if username:
+            current_user.telegram_username = username
+        await self.db.flush()
+        return current_user
 
     async def login_with_telegram_bot_user(
         self,

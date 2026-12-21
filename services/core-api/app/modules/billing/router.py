@@ -26,11 +26,20 @@ from app.modules.billing.schemas import (
     WebhookPayload,
     WebhookResponse,
 )
+from app.modules.billing.quota import get_user_quota_summary
 from app.modules.billing.service import BillingService
 from app.modules.identity.dependencies import AuthContext, get_current_user, require_roles
 from app.modules.identity.models import User, UserRole
 
 router = APIRouter(prefix="/billing", tags=["Billing & Subscriptions"])
+
+
+@router.get("/quota")
+async def get_my_quota(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_user_quota_summary(db, user)
 
 
 @router.get("/card-info", response_model=CardInfoResponse)

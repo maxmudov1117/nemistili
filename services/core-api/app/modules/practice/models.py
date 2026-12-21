@@ -190,3 +190,25 @@ class DailySpeakingTurn(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     xp_delta: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
 
     session: Mapped["DailySpeakingSession"] = relationship("DailySpeakingSession", back_populates="turns")
+
+
+class VocabularyCard(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
+    """Saved speaking mistakes, learned German phrases, and custom learner flashcards."""
+
+    __tablename__ = "practice_vocabulary_cards"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("identity_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    card_type: Mapped[str] = mapped_column(String(24), default="phrase", nullable=False)  # mistake|phrase|custom
+    source_session_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+
+    front_de: Mapped[str] = mapped_column(Text, nullable=False)
+    back_de: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation_uz: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    issue_tag: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cefr_level: Mapped[str] = mapped_column(String(8), default="B1", nullable=False)
+
+    mastered: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

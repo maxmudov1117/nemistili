@@ -9,6 +9,7 @@ import { fetchPublicPlans, type BillingPlan } from '@/lib/api';
 import { playGermanAudio, stopGermanAudio } from '@/lib/germanTts';
 import { AcousticWaveform } from './AcousticWaveform';
 import { CefrScaleBar } from './CefrScaleBar';
+import { PersonaAvatar } from './PersonaAvatar';
 import { ScrollStory } from './ScrollStory';
 
 const DEMO_TOTAL_SECONDS = 130; // 02:10
@@ -22,11 +23,13 @@ const FALLBACK_LANDING_PLANS: BillingPlan[] = [
     billing_period: 'monthly',
     billing_period_days: 30,
     subtitle: 'Boshlash va platformani bepul sinash uchun',
+    speaking_minutes_limit: 10,
+    writing_checks_limit: 2,
     daily_ai_limit: 3,
     features: [
-      'Bepul CEFR daraja testi (B1/B2)',
-      'Kuniga 3 ta AI mashq',
-      'Sprechen & Schreiben namunaviy tahlili',
+      '10 daqiqa sinov Speaking (2 × 5 daq)',
+      '1 ta bepul Daraja testi (A1–B2)',
+      '2 ta Schreiben yozma AI tekshiruvi',
       'Asosiy xatolar bo‘yicha qisqa tavsiyalar',
     ],
     is_active: true,
@@ -39,10 +42,12 @@ const FALLBACK_LANDING_PLANS: BillingPlan[] = [
     billing_period: 'monthly',
     billing_period_days: 30,
     subtitle: '1 oylik to‘liq imtihon tayyorgarligi',
+    speaking_minutes_limit: 90,
+    writing_checks_limit: 30,
     features: [
-      'Barcha B1/B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
-      'Cheksiz kunlik mashqlar va 30 ta yozma AI tekshiruv',
-      'Real vaqtda AI suhbatdosh bilan Sprechen mashqi',
+      'Barcha A1–B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
+      '90 daqiqa jonli Speaking va 30 ta Schreiben tekshiruvi',
+      'Cheksiz Lesen, Hören va Daraja testlari',
       'Shaxsiy imtihon sanasi taymeri va tayyorgarlik rejasi',
     ],
     is_active: true,
@@ -57,11 +62,13 @@ const FALLBACK_LANDING_PLANS: BillingPlan[] = [
     badge: '3 oy bittada · Chegirma',
     regular_price_uzs: 117000,
     subtitle: '3 oylik chegirmali paket — bittada arzonroq to‘lov',
+    speaking_minutes_limit: 240,
+    writing_checks_limit: 100,
     features: [
-      'Standart tarifdagi barcha imkoniyatlar (90 kun davomida)',
-      'Bittada to‘lov — 3 oyga 18 000 so‘m tejaladi (33 000 so‘m/oy)',
-      'Kengaytirilgan Sprechen & Schreiben AI limiti',
-      'To‘liq B1/B2 imtihon mashqlari va progress tahlili',
+      '90 kun davomida jami 240 daqiqa jonli Speaking',
+      '100 ta Schreiben yozma AI tekshiruvi',
+      'Bittada to‘lov — 18 000 so‘m tejaladi (33 000 so‘m/oy)',
+      'To‘liq A1–B2 imtihon mashqlari va progress tahlili',
     ],
     is_active: true,
   },
@@ -456,11 +463,31 @@ export function LandingPage() {
 
           {/* Right visual: Authentic compact AI feedback preview frame */}
           <div className="col-5 stack-md">
-            <div className="panel stack-sm">
+            <div
+              className="panel stack-sm"
+              style={{
+                borderRadius: '20px',
+                padding: '1.25rem',
+                border: '1px solid var(--rule)',
+                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.05)',
+              }}
+            >
               <div className="row-between rule-b" style={{ paddingBottom: '0.625rem' }}>
                 <span className="kicker">{copy.hero.previewLabel}</span>
-                <span className="tag tag-accent">
-                  <span className="live-dot" aria-hidden="true" />
+                <span
+                  className="tag font-mono"
+                  style={{
+                    backgroundColor: '#ECFDF5',
+                    borderColor: '#A7F3D0',
+                    color: '#047857',
+                    fontWeight: 700,
+                  }}
+                >
+                  <span
+                    className="sw-stage-live-dot"
+                    style={{ backgroundColor: '#10B981' }}
+                    aria-hidden="true"
+                  />
                   {copy.hero.previewState}
                 </span>
               </div>
@@ -473,23 +500,23 @@ export function LandingPage() {
 
               <div
                 style={{
-                  padding: '0.75rem',
+                  padding: '0.9rem 1rem',
                   backgroundColor: 'var(--surface-alt)',
                   border: '1px solid var(--rule)',
-                  borderRadius: 'var(--radius)',
+                  borderRadius: '16px',
                 }}
                 className="stack-xs"
               >
-                <span className="font-mono xs" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                <span className="font-mono xs" style={{ color: 'var(--accent)', fontWeight: 700 }}>
                   {copy.hero.previewQuoteTag}
                 </span>
-                <p lang="de" className="small font-serif" style={{ lineHeight: 1.45 }}>
+                <p lang="de" className="small font-serif" style={{ lineHeight: 1.45, fontWeight: 600 }}>
                   {copy.hero.previewQuoteDe}
                 </p>
                 <p className="xs muted">{copy.hero.previewFeedback}</p>
               </div>
 
-              <div className="rule-t" style={{ paddingTop: '0.5rem' }}>
+              <div className="rule-t" style={{ paddingTop: '0.65rem' }}>
                 <CefrScaleBar
                   label={copy.hero.cefrLabel}
                   band="B1.2"
@@ -498,6 +525,37 @@ export function LandingPage() {
                   highlight
                 />
                 <p className="xs muted">{copy.hero.cefrDisclaimer}</p>
+              </div>
+
+              <div className="row-between rule-t" style={{ paddingTop: '0.65rem', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center' }}>
+                  {(['max-barista', 'oma-helga', 'jana-studentin', 'herr-schneider'] as const).map((pid, idx) => (
+                    <Link
+                      key={pid}
+                      href={`/sprechen?persona=${encodeURIComponent(pid)}`}
+                      aria-label={pid}
+                      style={{
+                        marginLeft: idx === 0 ? 0 : '-8px',
+                        borderRadius: '12px',
+                        border: '2px solid #FFFFFF',
+                        display: 'inline-flex',
+                      }}
+                    >
+                      <PersonaAvatar avatarKey={pid} size={34} />
+                    </Link>
+                  ))}
+                </div>
+                <Link
+                  href="/sprechen"
+                  className="xs"
+                  style={{ color: 'var(--accent)', fontWeight: 800, textDecoration: 'none' }}
+                >
+                  {locale === 'ru'
+                    ? '10 персон →'
+                    : locale === 'de'
+                      ? '10 Charaktere →'
+                      : '10 ta persona →'}
+                </Link>
               </div>
             </div>
           </div>
@@ -895,10 +953,10 @@ export function LandingPage() {
             id="panel-format-table"
             role="tabpanel"
             aria-labelledby={formatLevel === 'B1' ? 'tab-format-b1' : 'tab-format-b2'}
-            className="table-wrap surface rule-all"
+            className="table-wrap table-wrap-cards surface rule-all"
             style={{ borderTop: 0 }}
           >
-            <table className="swiss-table">
+            <table className="swiss-table swiss-table-cards">
               <thead>
                 <tr>
                   <th>{copy.formats.colModule}</th>
@@ -910,12 +968,12 @@ export function LandingPage() {
               <tbody>
                 {examRows.map((row) => (
                   <tr key={row.module}>
-                    <td style={{ fontWeight: 600 }}>{row.module}</td>
-                    <td className="font-mono small" style={{ whiteSpace: 'nowrap' }}>
+                    <td data-label={copy.formats.colModule} style={{ fontWeight: 600 }}>{row.module}</td>
+                    <td data-label={copy.formats.colDuration} className="font-mono small">
                       {row.partsAndDuration}
                     </td>
-                    <td className="small">{row.taskSummary}</td>
-                    <td className="small muted">{row.assessedCriteria}</td>
+                    <td data-label={copy.formats.colTasks} className="small td-stack">{row.taskSummary}</td>
+                    <td data-label={copy.formats.colCriteria} className="small muted td-stack">{row.assessedCriteria}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1033,33 +1091,87 @@ export function LandingPage() {
                 key={plan.id}
                 className="pricing-col stack-md"
                 data-highlighted={isHighlighted ? 'true' : 'false'}
+                style={
+                  isHighlighted
+                    ? {
+                        background: 'linear-gradient(155deg, #0F172A 0%, #1E293B 100%)',
+                        color: '#F8FAFC',
+                        borderRadius: '24px',
+                        border: '2px solid rgba(251, 191, 36, 0.6)',
+                        boxShadow: '0 20px 44px rgba(15, 23, 42, 0.25)',
+                      }
+                    : {
+                        borderRadius: '24px',
+                        border: '1.5px solid var(--rule)',
+                        boxShadow: 'var(--shadow-sm)',
+                      }
+                }
               >
-                <div className="stack-xs rule-b" style={{ paddingBottom: '1rem' }}>
+                <div
+                  className="stack-xs rule-b"
+                  style={{
+                    paddingBottom: '1rem',
+                    borderColor: isHighlighted ? 'rgba(148, 163, 184, 0.25)' : undefined,
+                  }}
+                >
                   <div className="row-between">
                     <span
                       className="kicker"
-                      style={isHighlighted ? { color: 'var(--accent)' } : undefined}
+                      style={{ color: isHighlighted ? '#FBBF24' : 'var(--accent)' }}
                     >
                       {plan.name}
                     </span>
-                    {plan.badge && <span className="tag tag-accent">{plan.badge}</span>}
+                    {plan.badge && (
+                      <span
+                        className="tag"
+                        style={
+                          isHighlighted
+                            ? {
+                                backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                                borderColor: 'rgba(251, 191, 36, 0.45)',
+                                color: '#FDE68A',
+                              }
+                            : undefined
+                        }
+                      >
+                        {plan.badge}
+                      </span>
+                    )}
                   </div>
                   <div className="row-wrap" style={{ alignItems: 'baseline', gap: '0.5rem' }}>
-                    <div className="font-mono" style={{ fontSize: '1.625rem', fontWeight: 600 }}>
+                    <div
+                      className="font-mono"
+                      style={{
+                        fontSize: '1.75rem',
+                        fontWeight: 700,
+                        color: isHighlighted ? '#FFFFFF' : 'var(--ink)',
+                      }}
+                    >
                       {isFree ? '0 UZS' : formatCurrencyUZS(plan.price_uzs)}
                     </div>
                     {plan.regular_price_uzs && plan.regular_price_uzs > plan.price_uzs && (
                       <span
-                        className="font-mono xs muted"
-                        style={{ textDecoration: 'line-through' }}
+                        className="font-mono xs"
+                        style={{
+                          textDecoration: 'line-through',
+                          color: isHighlighted ? '#94A3B8' : 'var(--ink-muted)',
+                        }}
                       >
                         {formatCurrencyUZS(plan.regular_price_uzs)}
                       </span>
                     )}
                   </div>
-                  <span className="xs muted">{cadence}</span>
+                  <span className="xs" style={{ color: isHighlighted ? '#CBD5E1' : 'var(--ink-muted)' }}>
+                    {cadence}
+                  </span>
                   {plan.subtitle && (
-                    <p className="small muted" style={{ paddingTop: '0.25rem' }}>
+                    <p
+                      className="small"
+                      style={{
+                        paddingTop: '0.25rem',
+                        color: isHighlighted ? '#E2E8F0' : 'var(--ink-muted)',
+                      }}
+                    >
                       {plan.subtitle}
                     </p>
                   )}
@@ -1067,10 +1179,14 @@ export function LandingPage() {
 
                 <ul className="pricing-feature-list">
                   {features.map((feat) => (
-                    <li key={feat} className="small">
+                    <li
+                      key={feat}
+                      className="small"
+                      style={{ color: isHighlighted ? '#F1F5F9' : 'var(--ink)' }}
+                    >
                       <span
                         className="font-mono xs"
-                        style={{ color: 'var(--accent)' }}
+                        style={{ color: isHighlighted ? '#FBBF24' : 'var(--emerald)' }}
                         aria-hidden="true"
                       >
                         —
@@ -1126,7 +1242,7 @@ export function LandingPage() {
           <div className="col-4 stack-sm landing-col-pad">
             <span className="kicker kicker-accent">{copy.faq.kicker}</span>
             <h2 id="faq-heading" className="display-title">
-              {copy.faq.heading}
+              {copy.faq.heading.replace(/\d+/, String(learnerFaqItems.length))}
             </h2>
             <p className="small muted">{copy.faq.subtitle}</p>
           </div>
@@ -1185,7 +1301,7 @@ export function LandingPage() {
             >
               {showAllFaqMobile
                 ? `− ${copy.mobileAccordions.faqShowLess}`
-                : `+ ${copy.mobileAccordions.faqShowMore}`}
+                : `+ ${copy.mobileAccordions.faqShowMore.replace(/\d+/, String(Math.max(0, learnerFaqItems.length - 5)))}`}
             </button>
           </div>
         </div>
@@ -1200,7 +1316,7 @@ export function LandingPage() {
             <p className="small muted">{copy.leadMagnet.description}</p>
           </div>
           <a
-            href="https://t.me/testnemidbot?start=checklist"
+            href="https://t.me/doychabot?start=checklist"
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-dark"

@@ -1,225 +1,396 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n/context';
+import { useTelegram } from '@/lib/telegram/context';
 import { CefrScaleBar } from '@/components/CefrScaleBar';
+import { TmaCalendarPlan } from '@/components/TmaCalendarPlan';
+import {
+  fetchCurrentWeeklyPlan,
+  fetchDashboard,
+  fetchLearningProgress,
+  regenerateWeeklyPlan,
+  toggleWeeklyPlanItem,
+  type DashboardData,
+  type LearningPlanData,
+  type LearningProgressData,
+} from '@/lib/api';
 
-interface PlanTask {
-  id: string;
-  day: string;
-  skill: string;
-  module: string;
-  durationMin: number;
-  href: string;
-  done: boolean;
+const DAY_LABELS: Record<number, string> = {
+  1: 'DUSHANBA',
+  2: 'SESHANBA',
+  3: 'CHORSHANBA',
+  4: 'PAYSHANBA',
+  5: 'JUMA',
+  6: 'SHANBA',
+  7: 'YAKSHANBA',
+};
+
+function moduleToHref(mod: string): string {
+  const m = (mod || '').toLowerCase();
+  if (m.includes('sprechen')) return '/sprechen';
+  if (m.includes('schreiben')) return '/schreiben';
+  if (m.includes('lesen') || m.includes('hoeren') || m.includes('hören')) return '/practice';
+  if (m.includes('placement')) return '/placement';
+  return '/mock';
 }
 
-const STORAGE_KEY = 'sprachwerk_weekly_plan_v1';
+function moduleDisplayLabel(mod: string): string {
+  const m = (mod || '').toLowerCase();
+  if (m === 'sprechen') return 'Sprechen';
+  if (m === 'schreiben') return 'Schreiben';
+  if (m === 'lesen') return 'Lesen';
+  if (m === 'hoeren' || m === 'hören') return 'Hören';
+  return mod;
+}
 
-const INITIAL_TASKS: PlanTask[] = [
-  {
-    id: 't-1',
-    day: 'DUSHANBA',
-    skill: 'Perfekt (haben / sein harakat fe’llari)',
-    module: 'Sprechen · 10 min',
-    durationMin: 10,
-    href: '/sprechen',
-    done: true,
-  },
-  {
-    id: 't-2',
-    day: 'SESHANBA',
-    skill: 'Nebensätze mit „weil / obwohl“ (fe’l o‘rni)',
-    module: 'Lesen · 15 min',
-    durationMin: 15,
-    href: '/practice',
-    done: true,
-  },
-  {
-    id: 't-3',
-    day: 'CHORSHANBA',
-    skill: 'Konjunktiv II — taklif va rozilik (Vorschläge)',
-    module: 'Sprechen · 12 min',
-    durationMin: 12,
-    href: '/sprechen',
-    done: false,
-  },
-  {
-    id: 't-4',
-    day: 'PAYSHANBA',
-    skill: 'Persönlicher Brief — uzr va taklif bandlari',
-    module: 'Schreiben · 20 min',
-    durationMin: 20,
-    href: '/schreiben',
-    done: false,
-  },
-  {
-    id: 't-5',
-    day: 'JUMA',
-    skill: 'Hören Teil 1–2 (cheklangan 2× tinglash)',
-    module: 'Hören · 15 min',
-    durationMin: 15,
-    href: '/practice',
-    done: false,
-  },
-];
+function scoreToBand(score: number): string {
+  if (score >= 80) return 'B2';
+  if (score >= 60) return 'B1';
+  if (score >= 40) return 'A2';
+  return 'A1';
+}
 
 export default function PlanPage() {
   const { t } = useI18n();
-  const [tasks, setTasks] = useState<PlanTask[]>(INITIAL_TASKS);
+  const { isMiniApp } = useTelegram();
+  const [plan, setPlan] = useState<LearningPlanData | null>(null);
+  const [progress, setProgress] = useState<LearningProgressData | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [regenerating, setRegenerating] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg('');
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PlanTask[];
-        if (Array.isArray(parsed) && parsed.length > 0) setTasks(parsed);
-      }
-    } catch {
-      // Ignore storage errors
+      const [planData, progressData, dashData] = await Promise.all([
+        fetchCurrentWeeklyPlan(),
+        fetchLearningProgress(),
+        fetchDashboard().catch(() => null),
+      ]);
+      setPlan(planData);
+      setProgress(progressData);
+      if (dashData) setDashboard(dashData);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Haftalik reja ma’lumotlarini yuklab bo‘lmadi.'
+      );
+    } finally {
+      setLoading(false);
     }
   }, []);
 
-  const toggleTask = (id: string) => {
-    setTasks((prev) => {
-      const next = prev.map((item) => (item.id === id ? { ...item, done: !item.done } : item));
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleToggleItem = async (itemId: string) => {
+    setTogglingId(itemId);
+    setErrorMsg('');
+    try {
+      const updated = await toggleWeeklyPlanItem(itemId);
+      setPlan((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
+            }
+          : prev
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Holatni saqlab bo‘lmadi.');
+    } finally {
+      setTogglingId(null);
+    }
   };
 
-  const completedCount = tasks.filter((x) => x.done).length;
-  const pctDone = Math.round((completedCount / tasks.length) * 100);
+  const handleRegenerate = async () => {
+    setRegenerating(true);
+    setErrorMsg('');
+    try {
+      const nextPlan = await regenerateWeeklyPlan();
+      setPlan(nextPlan);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Rejani yangilab bo‘lmadi.');
+    } finally {
+      setRegenerating(false);
+    }
+  };
 
-  const selfComparison = [
-    { skill: 'Sprechen (B1)', baseline: '56 / 100 (A2.2)', current: '74 / 100 (B1.2)', delta: '+18' },
-    { skill: 'Schreiben (B1)', baseline: '59 / 100 (A2.2)', current: '71 / 100 (B1.1)', delta: '+12' },
-    { skill: 'Lesen (B1)', baseline: '68 / 100 (B1.1)', current: '81 / 100 (B2.1)', delta: '+13' },
-    { skill: 'Hören (B1)', baseline: '62 / 100 (B1.1)', current: '73 / 100 (B1.2)', delta: '+11' },
+  const items = plan?.items ?? [];
+  const completedCount = items.filter((x) => x.completed).length;
+  const pctDone = items.length > 0 ? Math.round((completedCount / items.length) * 100) : 0;
+  const weakSkills = progress?.weak_skills ?? [];
+
+  const latestByModule = (mod: string) =>
+    (dashboard?.recent_attempts ?? []).find(
+      (a) => (a.module || '').toLowerCase() === mod
+    );
+
+  const lesenAttempt = latestByModule('lesen');
+  const hoerenAttempt = latestByModule('hoeren');
+
+  const skillSummary = [
+    {
+      skill: 'Sprechen',
+      score: Number(dashboard?.sprechen_score ?? 0),
+      band: dashboard?.sprechen_band || scoreToBand(Number(dashboard?.sprechen_score ?? 0)),
+      href: '/sprechen',
+    },
+    {
+      skill: 'Schreiben',
+      score: Number(dashboard?.schreiben_score ?? 0),
+      band: dashboard?.schreiben_band || scoreToBand(Number(dashboard?.schreiben_score ?? 0)),
+      href: '/schreiben',
+    },
+    {
+      skill: 'Lesen',
+      score: Number(lesenAttempt?.score_total ?? 0),
+      band: lesenAttempt?.estimated_band || scoreToBand(Number(lesenAttempt?.score_total ?? 0)),
+      href: '/practice',
+    },
+    {
+      skill: 'Hören',
+      score: Number(hoerenAttempt?.score_total ?? 0),
+      band: hoerenAttempt?.estimated_band || scoreToBand(Number(hoerenAttempt?.score_total ?? 0)),
+      href: '/practice',
+    },
   ];
 
+  if (isMiniApp) {
+    return (
+      <TmaCalendarPlan
+        plan={plan}
+        progress={progress}
+        dashboard={dashboard}
+        loading={loading}
+        regenerating={regenerating}
+        togglingId={togglingId}
+        errorMsg={errorMsg}
+        targetExamDate={dashboard?.target_exam_date}
+        skillSummary={skillSummary}
+        onToggleItem={(id) => void handleToggleItem(id)}
+        onRegenerate={() => void handleRegenerate()}
+      />
+    );
+  }
+
   return (
-    <div className="container stack-lg" style={{ paddingTop: '2.25rem', paddingBottom: '3rem' }}>
-      <header className="row-between">
+    <div className="container stack-lg" style={{ paddingTop: '2.25rem', paddingBottom: '3.5rem' }}>
+      <header className="row-between row-wrap" style={{ gap: '1rem', alignItems: 'flex-start' }}>
         <div className="stack-xs">
           <span className="kicker kicker-accent">{t.plan.kicker}</span>
-          <h1 className="display-title">{t.plan.title}</h1>
+          <h1 className="display-title" style={{ margin: 0 }}>
+            {t.plan.title}
+          </h1>
+          <p className="small muted" style={{ margin: 0 }}>
+            {plan
+              ? `Hafta boshlanishi: ${plan.week_start_date} · Maqsadli daraja: ${plan.target_cefr}`
+              : 'Real zaif ko‘nikmalaringiz asosida avtomatik shakllantirilgan reja.'}
+          </p>
         </div>
 
-        <div className="row-wrap">
+        <div className="row-wrap" style={{ gap: '0.75rem', alignItems: 'stretch' }}>
           <div className="panel" style={{ padding: '0.75rem 1rem' }}>
             <span className="kicker">{t.plan.streakLabel}</span>
-            <div className="font-mono" style={{ fontSize: '1.375rem', fontWeight: 600 }}>
-              7 {t.plan.streakDays}
+            <div className="font-mono" style={{ fontSize: '1.35rem', fontWeight: 700 }}>
+              {progress?.current_streak_days ?? 0} {t.plan.streakDays}
             </div>
+            <span className="xs muted font-mono">
+              Eng uzun: {progress?.longest_streak_days ?? 0} {t.plan.streakDays}
+            </span>
           </div>
           <div className="panel" style={{ padding: '0.75rem 1rem' }}>
             <span className="kicker">{t.plan.weeklyTarget}</span>
-            <div className="font-mono" style={{ fontSize: '1.375rem', fontWeight: 600, color: 'var(--accent)' }}>
-              {completedCount}/{tasks.length} ({pctDone}%)
+            <div
+              className="font-mono"
+              style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--accent)' }}
+            >
+              {completedCount}/{items.length} ({pctDone}%)
             </div>
+            <span className="xs muted font-mono">
+              Sessiyalar: {progress?.total_sessions_completed ?? 0}
+            </span>
           </div>
         </div>
       </header>
 
-      {/* Priority Weak Sub-skills */}
+      <div className="row-wrap" style={{ gap: '0.6rem' }}>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          style={{ minHeight: '42px' }}
+          disabled={regenerating || loading}
+          onClick={() => void handleRegenerate()}
+        >
+          {regenerating ? 'Yangilanmoqda...' : 'Rejani yangilash'}
+        </button>
+        <Link href="/vocabulary" className="btn btn-outline btn-sm" style={{ minHeight: '42px' }}>
+          Lug‘at &amp; Xatolarim →
+        </Link>
+        <Link href="/placement" className="btn btn-outline btn-sm" style={{ minHeight: '42px' }}>
+          Daraja testi
+        </Link>
+      </div>
+
+      {errorMsg && (
+        <div className="banner-reconnect" role="alert">
+          <span className="small">{errorMsg}</span>
+        </div>
+      )}
+
+      {/* Priority Weak Sub-skills (Real from DB) */}
       <section className="panel stack-sm" aria-labelledby="weak-skills-heading">
         <h2 id="weak-skills-heading" className="kicker">
           {t.plan.weakSkillsTitle}
         </h2>
-        <div className="grid-12" style={{ gap: '1rem' }}>
-          <div className="col-4">
-            <CefrScaleBar label="Perfekt (haben / sein)" band="A2.2" score={54} highlight />
+        {loading ? (
+          <div className="skeleton" style={{ height: '72px', width: '100%' }} />
+        ) : weakSkills.length === 0 ? (
+          <div className="row-between row-wrap" style={{ gap: '1rem', alignItems: 'center' }}>
+            <p className="small muted" style={{ margin: 0 }}>
+              Hozircha real mashq ma’lumotlari yetarli emas. Daraja testi yoki Gaplashish mashqini boshlagach, zaif ko‘nikmalaringiz avtomatik shu yerda chiqadi.
+            </p>
+            <div className="row-wrap" style={{ gap: '0.5rem' }}>
+              <Link href="/placement" className="btn btn-outline btn-sm">
+                Daraja testini topshirish
+              </Link>
+              <Link href="/sprechen" className="btn btn-primary btn-sm">
+                Gaplashishni boshlash
+              </Link>
+            </div>
           </div>
-          <div className="col-4">
-            <CefrScaleBar label="Konjunktiv II (Vorschläge)" band="B1.1" score={61} />
+        ) : (
+          <div className="grid-12" style={{ gap: '1rem' }}>
+            {weakSkills.slice(0, 6).map((s, idx) => (
+              <div key={s.id} className="col-4">
+                <CefrScaleBar
+                  label={s.skill_key}
+                  band={scoreToBand(s.mastery_score)}
+                  score={Math.round(s.mastery_score)}
+                  highlight={idx === 0}
+                />
+              </div>
+            ))}
           </div>
-          <div className="col-4">
-            <CefrScaleBar label="Nebensätze (weil / obwohl)" band="B1.1" score={64} />
-          </div>
-        </div>
+        )}
       </section>
 
-      {/* Weekly Schedule Table */}
+      {/* Weekly Schedule Table (DB-persisted, auto-generated) */}
       <section className="stack-sm" aria-labelledby="schedule-heading">
         <h2 id="schedule-heading" className="kicker">
           {t.plan.scheduleTitle}
         </h2>
-        <div className="table-wrap surface rule-all">
-          <table className="swiss-table">
+        {loading ? (
+          <div className="skeleton" style={{ height: '220px', width: '100%' }} />
+        ) : items.length === 0 ? (
+          <div className="panel">
+            <p className="small muted" style={{ margin: 0 }}>
+              Bu hafta uchun reja topilmadi. «Rejani yangilash» tugmasini bosing.
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap table-wrap-cards surface rule-all">
+            <table className="swiss-table swiss-table-cards">
+              <thead>
+                <tr>
+                  <th>Holat</th>
+                  <th>Kun</th>
+                  <th>Mavzu / Zaif ko‘nikma</th>
+                  <th>Modul</th>
+                  <th>Amal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td data-label="Holat">
+                      <button
+                        type="button"
+                        className={`btn btn-sm font-mono ${item.completed ? 'btn-dark' : 'btn-outline'}`}
+                        aria-pressed={item.completed}
+                        disabled={togglingId === item.id}
+                        onClick={() => void handleToggleItem(item.id)}
+                      >
+                        {togglingId === item.id
+                          ? '...'
+                          : item.completed
+                            ? t.plan.done
+                            : t.plan.todo}
+                      </button>
+                    </td>
+                    <td data-label="Kun" className="font-mono xs muted">
+                      {DAY_LABELS[item.day_of_week] || `${item.day_of_week}-KUN`}
+                    </td>
+                    <td data-label="Mavzu / Zaif ko‘nikma" className="td-stack">
+                      <div className="stack-xs" style={{ gap: '0.15rem' }}>
+                        <span
+                          style={{
+                            fontWeight: 600,
+                            textDecoration: item.completed ? 'line-through' : 'none',
+                          }}
+                        >
+                          {item.skill_focus}
+                        </span>
+                        <span className="xs muted">{item.description_uz}</span>
+                      </div>
+                    </td>
+                    <td data-label="Modul" className="font-mono xs">
+                      {moduleDisplayLabel(item.recommended_module)} · {item.estimated_minutes} min
+                    </td>
+                    <td data-label="Amal" className="td-stack">
+                      <Link href={moduleToHref(item.recommended_module)} className="btn btn-outline btn-sm">
+                        Boshlash →
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Real Skill Summary (replaces fake 56 -> 74 demo table) */}
+      <section className="stack-sm" aria-labelledby="real-progress-heading">
+        <div className="row-between row-wrap" style={{ gap: '0.5rem' }}>
+          <h2 id="real-progress-heading" className="kicker">
+            REAL KO‘NIKMA NATIJALARI
+          </h2>
+          {progress && progress.personal_best_score > 0 && (
+            <span className="tag font-mono">
+              Eng yuqori ball: {Math.round(progress.personal_best_score)}/100
+            </span>
+          )}
+        </div>
+        <div className="table-wrap table-wrap-cards surface rule-all">
+          <table className="swiss-table swiss-table-cards">
             <thead>
               <tr>
-                <th>Holat</th>
-                <th>Kun</th>
-                <th>Mavzu / Zaif ko‘nikma</th>
-                <th>Modul</th>
+                <th>Ko‘nikma</th>
+                <th>Taxminiy daraja</th>
+                <th>Natija</th>
                 <th>Amal</th>
               </tr>
             </thead>
             <tbody>
-              {tasks.map((task) => (
-                <tr key={task.id}>
-                  <td>
-                    <button
-                      type="button"
-                      className={`btn btn-sm font-mono ${task.done ? 'btn-dark' : 'btn-ghost'}`}
-                      aria-pressed={task.done}
-                      onClick={() => toggleTask(task.id)}
-                    >
-                      {task.done ? t.plan.done : t.plan.todo}
-                    </button>
-                  </td>
-                  <td className="font-mono xs muted">{task.day}</td>
-                  <td style={{ fontWeight: 500, textDecoration: task.done ? 'line-through' : 'none' }}>
-                    {task.skill}
-                  </td>
-                  <td className="font-mono xs">{task.module}</td>
-                  <td>
-                    <Link href={task.href} className="btn btn-outline btn-sm font-mono">
-                      Boshlash →
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Self-Comparison Progress Only */}
-      <section className="stack-sm" aria-labelledby="self-compare-heading">
-        <div className="stack-xs">
-          <h2 id="self-compare-heading" className="kicker">
-            {t.plan.selfCompareTitle}
-          </h2>
-          <p className="xs muted">{t.plan.selfCompareNote}</p>
-        </div>
-
-        <div className="table-wrap surface rule-all">
-          <table className="swiss-table">
-            <thead>
-              <tr>
-                <th>{t.plan.colSkill}</th>
-                <th>{t.plan.colBaseline}</th>
-                <th>{t.plan.colCurrent}</th>
-                <th>{t.plan.colDelta}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {selfComparison.map((row) => (
+              {skillSummary.map((row) => (
                 <tr key={row.skill}>
-                  <td style={{ fontWeight: 500 }}>{row.skill}</td>
-                  <td className="font-mono small muted">{row.baseline}</td>
-                  <td className="font-mono small" style={{ fontWeight: 600 }}>
-                    {row.current}
+                  <td data-label="Ko‘nikma" style={{ fontWeight: 600 }}>{row.skill}</td>
+                  <td data-label="Taxminiy daraja" className="font-mono xs">
+                    {row.score > 0 ? row.band : '—'}
                   </td>
-                  <td className="font-mono small" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                    {row.delta}
+                  <td data-label="Natija" className="font-mono small">
+                    {row.score > 0 ? `${Math.round(row.score)} / 100` : 'Hali topshirilmagan'}
+                  </td>
+                  <td data-label="Amal" className="td-stack">
+                    <Link href={row.href} className="btn btn-ghost btn-sm">
+                      Mashq qilish →
+                    </Link>
                   </td>
                 </tr>
               ))}

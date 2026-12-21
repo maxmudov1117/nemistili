@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     JWT_SECRET_KEY: str = "dev-insecure-secret-change-in-production-min-32-bytes"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     VOICE_TOKEN_EXPIRE_SECONDS: int = 120
 
@@ -45,8 +45,11 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/v1/auth/google/callback"
     TELEGRAM_BOT_TOKEN: str = "mock-telegram-bot-token"
-    TELEGRAM_BOT_USERNAME: str = "testnemidbot"
+    TELEGRAM_BOT_USERNAME: str = "doychabot"
     TELEGRAM_AUTH_MAX_AGE_SECONDS: int = 86400
+    TELEGRAM_INITDATA_MAX_AGE_SECONDS: int = 600
+    TELEGRAM_WEBHOOK_SECRET_TOKEN: str = ""
+    TELEGRAM_MINIAPP_URL: str = ""
     TELEGRAM_POLLER_ENABLED: bool = True
     ESKIZ_EMAIL: str = ""
     ESKIZ_PASSWORD: str = ""

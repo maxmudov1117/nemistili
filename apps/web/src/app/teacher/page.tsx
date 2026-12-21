@@ -114,7 +114,7 @@ export default function TeacherPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sprachwerk-report-${filterClass}.csv`;
+    a.download = `doycha-report-${filterClass}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

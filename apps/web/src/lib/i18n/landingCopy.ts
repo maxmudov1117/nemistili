@@ -190,10 +190,10 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
     heroVariants: {
       teen: {
         pillLabel: 'O‘quvchi (Sen)',
-        kicker: 'Goethe/telc B1–B2 formati · Jonli mashq',
+        kicker: 'Goethe / telc / CEFR A1–B2 formati · Jonli mashq',
         headline: 'Sprechen’dan qo‘rqasanmi? Imtihonchidan oldin AI bilan gaplashib ol.',
         subtitle:
-          'Daftarda grammatikani «5» ga bilasan-u, imtihonchi «Guten Tag» deyishi bilan miya bo‘m-bo‘sh bo‘lib qoladimi? Bu yerda hech kim qovoq solmaydi: 30 soniyada xatoingni ko‘rsatamiz va to‘g‘ri aytishni o‘rgatamiz.',
+          'Quruq qoidalar va lug‘at yodlash o‘tmishda qoldi. 10 ta nemis AI personasi bilan 24/7 jonli ovozda gaplashing, xatolaringizni flashcard’larda mustahkamlang va Goethe / telc / CEFR A1–B2 imtihoniga ishonch bilan tayyorlaning.',
         ctaPrimary: '15 daqiqada darajangni bilib ol',
         ctaSecondary: 'Qanday ishlashini ko‘r',
         trustItems: [
@@ -223,7 +223,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
         kicker: 'Germaniya viza va Ausbildung tayyorgarligi',
         headline: 'Elchixona yoki imtihon sanasi yaqin, Sprechen’ga esa vaqt yetmayaptimi?',
         subtitle:
-          'Ishdan keyin kechqurun ham telefon orqali imtihon formatida gapiring. 30 soniyada qaysi gapda xato qilganingiz va nemischa tabiiy varianti aniq ko‘rsatiladi.',
+          'Quruq qoidalar va vaqt yetishmasligi o‘tmishda qoldi. 10 ta nemis AI personasi bilan 24/7 telefondan jonli gaplashing, xatolaringizni flashcard’larda mustahkamlang va viza yoki Goethe / telc / CEFR A1–B2 imtihoniga tayyorlaning.',
         ctaPrimary: 'Bepul daraja testini boshlash',
         ctaSecondary: 'Jonli namunani ko‘rish',
         trustItems: [
@@ -241,7 +241,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       faqShowLess: 'Savollarni qisqartirish',
     },
     hero: {
-      kicker: 'Goethe/telc formati bo‘yicha tayyorgarlik',
+      kicker: 'Goethe / telc / CEFR formati bo‘yicha tayyorgarlik',
       headline: 'Sprechen’dan qo‘rqasizmi? Imtihondan oldin AI bilan gaplashib oling',
       subtitle:
         'Imtihon formatida gapiring, AI 30 soniyada aniq izoh beradi: nimani xato qildingiz va qanday tuzatish kerak.',
@@ -272,7 +272,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           num: '01',
           title: 'Darslik bilan gapirishni o‘rganib bo‘lmaydi',
           detail:
-            'Uyda o‘zingiz bilan nemischa gaplashish g‘alati tuyuladi, repetitor esa har kuni kechqurun yoninizda o‘tirmaydi.',
+            'Uyda o‘zingiz bilan nemischa gaplashish g‘alati tuyuladi, repetitor esa har kuni kechqurun yoningizda o‘tirmaydi.',
         },
         {
           num: '02',
@@ -305,7 +305,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       correctedLabel: 'To‘g‘ri nemischa shakl',
       explanationLabel: 'Nima uchun bunday? (O‘zbekcha izoh)',
       cefrHeading: 'CEFR «zina» shkalasi va mezonlar',
-      cefrNote: 'Taxminiy baho — rasmiy Goethe / telc natijasi emas.',
+      cefrNote: 'Taxminiy baho — rasmiy Goethe / telc / CEFR natijasi emas.',
       criteria: [
         { label: 'Aufgabenerfüllung (Mavzuni ochish)', score: 78 },
         { label: 'Grammatik (Struktura va zamonlar)', score: 66 },
@@ -366,57 +366,65 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       colDuration: 'Qismlar va vaqt',
       colTasks: 'Topshiriq formati',
       colCriteria: 'Nima baholanadi',
-      b1Tab: 'B1 daraja (Goethe / telc)',
-      b2Tab: 'B2 daraja (Goethe / telc)',
+      b1Tab: 'B1 daraja (Goethe / telc / CEFR)',
+      b2Tab: 'B2 daraja (Goethe / telc / CEFR)',
       b1Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '3 qism · 15 daqiqa',
-          taskSummary: 'Gemeinsam planen, mavzu bo‘yicha taqdimot va savol-javob.',
+          partsAndDuration: 'Goethe: 3 qism · 15 daq | telc: 3 qism · 15 daq (+20 daq tayyorgarlik)',
+          taskSummary:
+            'Goethe: Gemeinsam planen, taqdimot va savol-javob. telc: Kontaktaufnahme, mavzu bo‘yicha suhbat va rejalashtirish.',
           assessedCriteria: 'Muloqot, mavzuni ochish, grammatika, talaffuz va ravonlik.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '3 qism · 60 daqiqa',
-          taskSummary: 'Norasmiy xat, forum fikri va rasmiy qisqa xabar.',
+          partsAndDuration: 'Goethe: 3 qism · 60 daq | telc: 1 xat · 30 daq',
+          taskSummary:
+            'Goethe: norasmiy xat, forum fikri va rasmiy qisqa xabar. telc: 1 ta shaxsiy yoki yarim rasmiy xat (4 punkt).',
           assessedCriteria: 'Barcha punktlarni yoritish, bog‘liqlik, lug‘at va to‘g‘rilik.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 qism · 65 daqiqa',
-          taskSummary: 'Blog, maqola, e’lonlar, sharhlar va qoidalar (Richtig/Falsch, tanlov).',
+          partsAndDuration: 'Goethe: 5 qism · 65 daq | telc: Lesen + Sprachbausteine · 90 daq',
+          taskSummary:
+            'Goethe: blog, maqola, e’lon, sharh va qoidalar. telc: 3 qism Lesen + 2 qism Sprachbausteine (grammatika/lug‘at).',
           assessedCriteria: 'Asosiy g‘oya va aniq tafsilotlarni tez topish.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 qism · 40 daqiqa',
-          taskSummary: 'Qisqa e’lonlar, ekskursiya, suhbat va radio-munozara (1–2 marta tinglash).',
+          partsAndDuration: 'Goethe: 4 qism · 40 daq | telc: 3 qism · ~30 daq',
+          taskSummary:
+            'Goethe: 1–2 marta tinglash (e’lon, ekskursiya, suhbat, munozara). telc: global, detal va qisqa e’lonlar.',
           assessedCriteria: 'Imtihon qoidasidagi qayta tinglash cheklovi bilan tushunish.',
         },
       ],
       b2Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '2 qism · 15 daqiqa',
-          taskSummary: 'Tuzilgan qisqa ma’ruza (Vortrag) va dalilli munozara (Diskussion).',
+          partsAndDuration: 'Goethe: 2 qism · 15 daq | telc: 3 qism · 15 daq (+20 daq tayyorgarlik)',
+          taskSummary:
+            'Goethe: Vortrag va Diskussion. telc: Präsentation, Diskussion va Problemlösung.',
           assessedCriteria: 'Argumentatsiya, murakkab tuzilmalar, tabiiy ohang va reaksiya.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '2 qism · 75 daqiqa',
-          taskSummary: 'Forum maqolasi (asosli fikr) va rasmiy xat / shikoyat.',
+          partsAndDuration: 'Goethe: 2 qism · 75 daq | telc: 1 xat · 30 daq',
+          taskSummary:
+            'Goethe: Forumsbeitrag (50 daq) va rasmiy xat (25 daq). telc: ariza, ma’lumot so‘rash yoki shikoyat xati.',
           assessedCriteria: 'Rasmiy uslub, mantiqiy o‘tishlar, B2 lug‘at va grammatik aniqlik.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 qism · 65 daqiqa',
-          taskSummary: 'Tahliliy matnlar, sarlavha moslashtirish, nuqtayi nazarlarni ajratish.',
+          partsAndDuration: 'Goethe: 5 qism · 65 daq | telc: Lesen + Sprachbausteine · 90 daq',
+          taskSummary:
+            'Goethe: tahliliy matnlar va nuqtayi nazarlar. telc: 3 qism Lesen + 2 qism Sprachbausteine.',
           assessedCriteria: 'Bilvosita ma’no, muallif pozitsiyasi va murakkab matn tuzilmasi.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 qism · 40 daqiqa',
-          taskSummary: 'Podkast, intervyu, ma’ruza va munozara (qat’iy tinglash soni).',
+          partsAndDuration: 'Goethe: 4 qism · 40 daq | telc: 3 qism · ~20 daq (Beruf: ~40 daq)',
+          taskSummary:
+            'Goethe: podkast, intervyu, ma’ruza va munozara. telc: global, detal va selektiv tushunish (Beruf formati uzoqroq).',
           assessedCriteria: 'Fikrlar farqini ajratish va tez nutqdan asosiy ma’lumotni olish.',
         },
       ],
@@ -427,7 +435,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       lead: 'Biz natija va’da qilmaymiz — sizga imtihongacha kamchiliklarni ko‘rish va tuzatish uchun aniq vosita beramiz.',
       disclaimerTitle: 'MUHIM ESLATMA',
       disclaimerBody:
-        'Taxminiy baho — rasmiy imtihon natijasi emas. Sprachwerk mustaqil tayyorgarlik platformasi bo‘lib, Goethe-Institut yoki telc GmbH bilan rasman bog‘liq emas.',
+        'Taxminiy baho — rasmiy imtihon natijasi emas. doycha mustaqil tayyorgarlik platformasi bo‘lib, Goethe-Institut yoki telc GmbH bilan rasman bog‘liq emas.',
       pillars: [
         {
           code: '01 · CEFR MEZONLARI',
@@ -632,7 +640,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           id: 'faq-1',
           question: 'Bu rasmiy Goethe-Institut yoki telc imtihonimi?',
           answer:
-            'Yo‘q. Sprachwerk — mustaqil tayyorgarlik platformasi. Biz Goethe va telc formatlari hamda CEFR mezonlari asosida mashq qildiramiz, ammo berilgan natija taxminiy baho hisoblanadi va rasmiy sertifikat o‘rnini bosmaydi.',
+            'Yo‘q. doycha — mustaqil tayyorgarlik platformasi. Biz Goethe va telc formatlari hamda CEFR mezonlari asosida mashq qildiramiz, ammo berilgan natija taxminiy baho hisoblanadi va rasmiy sertifikat o‘rnini bosmaydi.',
         },
         {
           id: 'faq-2',
@@ -723,10 +731,10 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
     heroVariants: {
       teen: {
         pillLabel: 'Школьник (Ты)',
-        kicker: 'Формат Goethe/telc B1–B2 · Живая практика',
+        kicker: 'Формат Goethe / telc / CEFR A1–B2 · Живая практика',
         headline: 'Боишься Sprechen? Потренируйся с ИИ до встречи с экзаменатором.',
         subtitle:
-          'В тетради правила на «пятёрку», а после «Guten Tag» от экзаменатора в голове пусто? Здесь никто не вздыхает над ошибками: через 30 секунд покажем, где сбой и как сказать естественно.',
+          'Сухая зубрёжка правил и слов в прошлом. Общайтесь голосом 24/7 с 10 немецкими ИИ-персонами, закрепляйте ошибки во флеш-карточках и уверенно готовьтесь к Goethe / telc / CEFR A1–B2.',
         ctaPrimary: 'Узнать свой уровень за 15 минут',
         ctaSecondary: 'Посмотреть пример',
         trustItems: [
@@ -756,7 +764,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
         kicker: 'Подготовка к визе, работе и Ausbildung в Германии',
         headline: 'Дата экзамена или посольства близко, а времени на Sprechen не хватает?',
         subtitle:
-          'Тренируйтесь со смартфона вечером после работы в формате реального экзамена. Через 30 секунд вы увидите точные ошибки в фразах и готовый правильный вариант.',
+          'Сухая зубрёжка и нехватка времени в прошлом. Практикуйте живую речь 24/7 с 10 немецкими ИИ-персонами со смартфона, закрепляйте ошибки в карточках и готовьтесь к визе и Goethe / telc / CEFR A1–B2.',
         ctaPrimary: 'Начать бесплатный тест уровня',
         ctaSecondary: 'Смотреть живой пример',
         trustItems: [
@@ -774,7 +782,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       faqShowLess: 'Свернуть вопросы',
     },
     hero: {
-      kicker: 'Подготовка в формате Goethe/telc',
+      kicker: 'Подготовка в формате Goethe / telc / CEFR',
       headline: 'Боитесь Sprechen? Потренируйтесь с ИИ до экзамена',
       subtitle:
         'Говорите в формате экзамена — ИИ за 30 секунд даст точный разбор: где ошибка и как сказать правильно.',
@@ -838,7 +846,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       correctedLabel: 'Правильный вариант на немецком',
       explanationLabel: 'Объяснение правила',
       cefrHeading: 'Шкала CEFR и критерии оценки',
-      cefrNote: 'Ориентировочная оценка — не является официальным результатом Goethe / telc.',
+      cefrNote: 'Ориентировочная оценка — не является официальным результатом Goethe / telc / CEFR.',
       criteria: [
         { label: 'Aufgabenerfüllung (Выполнение задания)', score: 78 },
         { label: 'Grammatik (Грамматика и порядок слов)', score: 66 },
@@ -899,57 +907,65 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       colDuration: 'Части и время',
       colTasks: 'Формат заданий',
       colCriteria: 'Что оценивается',
-      b1Tab: 'Уровень B1 (Goethe / telc)',
-      b2Tab: 'Уровень B2 (Goethe / telc)',
+      b1Tab: 'Уровень B1 (Goethe / telc / CEFR)',
+      b2Tab: 'Уровень B2 (Goethe / telc / CEFR)',
       b1Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '3 части · 15 минут',
-          taskSummary: 'Совместное планирование, презентация темы и вопросы.',
+          partsAndDuration: 'Goethe: 3 части · 15 мин | telc: 3 части · 15 мин (+20 мин подготовка)',
+          taskSummary:
+            'Goethe: совместное планирование, презентация и вопросы. telc: знакомство, обсуждение темы и планирование.',
           assessedCriteria: 'Интеракция, раскрытие темы, грамматика, произношение и беглость.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '3 части · 60 минут',
-          taskSummary: 'Личное письмо, комментарий на форуме и официальное сообщение.',
+          partsAndDuration: 'Goethe: 3 части · 60 мин | telc: 1 письмо · 30 мин',
+          taskSummary:
+            'Goethe: личное письмо, форум и официальное сообщение. telc: 1 личное или полуофициальное письмо (4 пункта).',
           assessedCriteria: 'Полнота раскрытия пунктов, связность, лексика и точность.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 частей · 65 минут',
-          taskSummary: 'Блог, статьи, объявления, мнения и правила (Richtig/Falsch, выбор).',
+          partsAndDuration: 'Goethe: 5 частей · 65 мин | telc: Lesen + Sprachbausteine · 90 мин',
+          taskSummary:
+            'Goethe: блог, статьи, объявления, мнения и правила. telc: 3 части Lesen + 2 части Sprachbausteine.',
           assessedCriteria: 'Понимание главной идеи и точных деталей за ограниченное время.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 части · 40 минут',
-          taskSummary: 'Объявления, экскурсия, диалог и радиодискуссия (1–2 прослушивания).',
+          partsAndDuration: 'Goethe: 4 части · 40 мин | telc: 3 части · ~30 мин',
+          taskSummary:
+            'Goethe: 1–2 прослушивания (объявления, экскурсия, диалог, дискуссия). telc: глобальное, детальное и селективное.',
           assessedCriteria: 'Восприятие на слух с соблюдением лимита повторов.',
         },
       ],
       b2Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '2 части · 15 минут',
-          taskSummary: 'Структурированный доклад (Vortrag) и аргументированная дискуссия.',
+          partsAndDuration: 'Goethe: 2 части · 15 мин | telc: 3 части · 15 мин (+20 мин подготовка)',
+          taskSummary:
+            'Goethe: доклад (Vortrag) и дискуссия. telc: презентация, дискуссия и решение проблемы.',
           assessedCriteria: 'Аргументация, сложные конструкции, регистр и реакция на партнёра.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '2 части · 75 минут',
-          taskSummary: 'Развёрнутый пост на форуме и официальное письмо / запрос.',
+          partsAndDuration: 'Goethe: 2 части · 75 мин | telc: 1 письмо · 30 мин',
+          taskSummary:
+            'Goethe: пост на форуме (50 мин) и официальное письмо (25 мин). telc: запрос информации или жалоба.',
           assessedCriteria: 'Стиль, логические связки, лексика B2 и грамматическая точность.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 частей · 65 минут',
-          taskSummary: 'Аналитические тексты, подбор заголовков, сравнение точек зрения.',
+          partsAndDuration: 'Goethe: 5 частей · 65 мин | telc: Lesen + Sprachbausteine · 90 мин',
+          taskSummary:
+            'Goethe: аналитические тексты и точки зрения. telc: 3 части Lesen + 2 части Sprachbausteine.',
           assessedCriteria: 'Понимание подтекста, позиции автора и сложных структур.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 части · 40 минут',
-          taskSummary: 'Подкаст, интервью, лекция и дискуссия со строгим лимитом повторов.',
+          partsAndDuration: 'Goethe: 4 части · 40 мин | telc: 3 части · ~20 мин (Beruf: ~40 мин)',
+          taskSummary:
+            'Goethe: подкаст, интервью, лекция и дискуссия. telc: глобальное, детальное и селективное понимание (Beruf длиннее).',
           assessedCriteria: 'Различение мнений и извлечение деталей из быстрой речи.',
         },
       ],
@@ -960,7 +976,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       lead: 'Мы не обещаем «сдачу со 100% вероятностью» — мы даём точный инструмент, чтобы увидеть слабые места до экзамена.',
       disclaimerTitle: 'ВАЖНОЕ УТОЧНЕНИЕ',
       disclaimerBody:
-        'Ориентировочная оценка — не является официальным результатом экзамена. Sprachwerk — независимая платформа подготовки и не аффилирована с Goethe-Institut или telc GmbH.',
+        'Ориентировочная оценка — не является официальным результатом экзамена. doycha — независимая платформа подготовки и не аффилирована с Goethe-Institut или telc GmbH.',
       pillars: [
         {
           code: '01 · КРИТЕРИИ CEFR',
@@ -1165,7 +1181,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           id: 'faq-1',
           question: 'Это официальный экзамен Goethe-Institut или telc?',
           answer:
-            'Нет. Sprachwerk — независимая платформа для подготовки. Задания и критерии соответствуют форматам Goethe/telc и шкале CEFR, но результат является ориентировочной оценкой и не заменяет официальный сертификат.',
+            'Нет. doycha — независимая платформа для подготовки. Задания и критерии соответствуют форматам Goethe/telc и шкале CEFR, но результат является ориентировочной оценкой и не заменяет официальный сертификат.',
         },
         {
           id: 'faq-2',
@@ -1189,7 +1205,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           id: 'faq-5',
           question: 'Работает ли платформа на обычном Android и мобильном 3G/4G?',
           answer:
-            'Да. Sprachwerk создан как лёгкое мобильное веб-приложение (PWA) для сетей Узбекистана. При кратковременном обрыве связи срабатывает 30-секундное восстановление сессии, а также доступен текстовый запасной ввод.',
+            'Да. doycha создан как лёгкое мобильное веб-приложение (PWA) для сетей Узбекистана. При кратковременном обрыве связи срабатывает 30-секундное восстановление сессии, а также доступен текстовый запасной ввод.',
         },
         {
           id: 'faq-6',
@@ -1256,10 +1272,10 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
     heroVariants: {
       teen: {
         pillLabel: 'Schüler (Du)',
-        kicker: 'Goethe/telc B1–B2 Format · Live-Training',
+        kicker: 'Goethe / telc / CEFR A1–B2 Format · Live-Training',
         headline: 'Angst vor Sprechen? Sprich dich erst mit der KI warm.',
         subtitle:
-          'Im Heft sitzt die Grammatik, aber nach dem „Guten Tag“ im Prüfungsraum ist plötzlich Funkstille? Hier verzieht niemand das Gesicht: In 30 Sekunden siehst du genau, was hakt.',
+          'Trockenes Auswendiglernen war gestern. Sprich 24/7 live per Stimme mit 10 deutschen KI-Charakteren, festige Fehler mit Lernkarten und bereite dich sicher auf Goethe / telc / CEFR A1–B2 vor.',
         ctaPrimary: 'In 15 Min. Niveau testen',
         ctaSecondary: 'Beispiel anhören',
         trustItems: [
@@ -1289,7 +1305,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
         kicker: 'Prüfungsvorbereitung für Visum & Ausbildung',
         headline: 'Der Prüfungstermin rückt näher, aber für Sprechen fehlt die Zeit?',
         subtitle:
-          'Üben Sie flexibel nach Feierabend per Smartphone im realistischen Prüfungsformat. In 30 Sekunden erhalten Sie konkrete Satzkorrekturen mit klaren Erklärungen.',
+          'Trockenes Pauken und Zeitmangel waren gestern. Trainiere 24/7 live per Stimme mit 10 deutschen KI-Charakteren am Smartphone, wiederhole Fehler mit Lernkarten und besteh Goethe / telc / CEFR A1–B2 sicher.',
         ctaPrimary: 'Kostenlosen Einstufungstest starten',
         ctaSecondary: 'Live-Beispiel ansehen',
         trustItems: [
@@ -1307,7 +1323,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       faqShowLess: 'Weniger Fragen',
     },
     hero: {
-      kicker: 'Vorbereitung im Goethe-/telc-Format',
+      kicker: 'Vorbereitung im Goethe- / telc- / CEFR-Format',
       headline: 'Angst vor Sprechen? Üben Sie vor der Prüfung mit KI',
       subtitle:
         'Sprechen Sie im Prüfungsformat — die KI liefert in 30 Sekunden präzises Feedback: was fehlerhaft war und wie die korrekte Form lautet.',
@@ -1371,7 +1387,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       correctedLabel: 'Korrigierte Form',
       explanationLabel: 'Grammatikerklärung',
       cefrHeading: 'CEFR-Stufenskala & Kriterien',
-      cefrNote: 'Richtwert — kein offizielles Goethe- oder telc-Ergebnis.',
+      cefrNote: 'Richtwert — kein offizielles Goethe-, telc- oder CEFR-Ergebnis.',
       criteria: [
         { label: 'Aufgabenerfüllung', score: 78 },
         { label: 'Grammatik & Satzbau', score: 66 },
@@ -1432,57 +1448,65 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       colDuration: 'Teile & Dauer',
       colTasks: 'Aufgabenformat',
       colCriteria: 'Bewertungskriterien',
-      b1Tab: 'Niveau B1 (Goethe / telc)',
-      b2Tab: 'Niveau B2 (Goethe / telc)',
+      b1Tab: 'Niveau B1 (Goethe / telc / CEFR)',
+      b2Tab: 'Niveau B2 (Goethe / telc / CEFR)',
       b1Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '3 Teile · 15 Minuten',
-          taskSummary: 'Gemeinsam planen, Präsentation zu einem Thema und Rückfragen.',
+          partsAndDuration: 'Goethe: 3 Teile · 15 Min. | telc: 3 Teile · 15 Min. (+20 Min. Vorbereitung)',
+          taskSummary:
+            'Goethe: Gemeinsam planen, Präsentation und Rückfragen. telc: Kontaktaufnahme, Thema und gemeinsam planen.',
           assessedCriteria: 'Interaktion, Aufgabenerfüllung, Grammatik, Aussprache und Flüssigkeit.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '3 Teile · 60 Minuten',
-          taskSummary: 'Persönliche Nachricht, Forumsbeitrag und formelle kurze Mitteilung.',
+          partsAndDuration: 'Goethe: 3 Teile · 60 Min. | telc: 1 Brief · 30 Min.',
+          taskSummary:
+            'Goethe: persönliche Nachricht, Forumsbeitrag, formelle Mitteilung. telc: 1 Brief (4 Leitpunkte).',
           assessedCriteria: 'Leitpunkte, Kohärenz, Wortschatz und sprachliche Korrektheit.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 Teile · 65 Minuten',
-          taskSummary: 'Blog, Artikel, Anzeigen, Meinungen und Hinweise (Richtig/Falsch, Auswahl).',
+          partsAndDuration: 'Goethe: 5 Teile · 65 Min. | telc: Lesen + Sprachbausteine · 90 Min.',
+          taskSummary:
+            'Goethe: Blog, Artikel, Anzeigen, Meinungen und Hinweise. telc: 3 Teile Lesen + 2 Teile Sprachbausteine.',
           assessedCriteria: 'Globales und detailliertes Leseverstehen unter Zeitdruck.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 Teile · 40 Minuten',
-          taskSummary: 'Ansagen, Führung, Gespräch und Radiodiskussion (1–2 Durchgänge).',
+          partsAndDuration: 'Goethe: 4 Teile · 40 Min. | telc: 3 Teile · ca. 30 Min.',
+          taskSummary:
+            'Goethe: 1–2 Durchgänge (Ansagen, Führung, Gespräch, Diskussion). telc: Global-, Detail- und Selektivverstehen.',
           assessedCriteria: 'Hörverstehen mit verbindlicher Wiederholungsbegrenzung.',
         },
       ],
       b2Rows: [
         {
           module: 'Sprechen',
-          partsAndDuration: '2 Teile · 15 Minuten',
-          taskSummary: 'Strukturierter Vortrag und argumentierende Diskussion.',
+          partsAndDuration: 'Goethe: 2 Teile · 15 Min. | telc: 3 Teile · 15 Min. (+20 Min. Vorbereitung)',
+          taskSummary:
+            'Goethe: Vortrag und Diskussion. telc: Präsentation, Diskussion und Problemlösung.',
           assessedCriteria: 'Argumentation, komplexe Strukturen, Register und Interaktion.',
         },
         {
           module: 'Schreiben',
-          partsAndDuration: '2 Teile · 75 Minuten',
-          taskSummary: 'Ausführlicher Forumsbeitrag und formeller Brief / Beschwerde.',
+          partsAndDuration: 'Goethe: 2 Teile · 75 Min. | telc: 1 Brief · 30 Min.',
+          taskSummary:
+            'Goethe: Forumsbeitrag (50 Min.) und formeller Brief (25 Min.). telc: Informationsbitte oder Beschwerde.',
           assessedCriteria: 'Register, Textaufbau, B2-Wortschatz und Korrektheit.',
         },
         {
           module: 'Lesen',
-          partsAndDuration: '5 Teile · 65 Minuten',
-          taskSummary: 'Sachtexte, Überschriften zuordnen, Standpunkte vergleichen.',
+          partsAndDuration: 'Goethe: 5 Teile · 65 Min. | telc: Lesen + Sprachbausteine · 90 Min.',
+          taskSummary:
+            'Goethe: Sachtexte und Standpunkte. telc: 3 Teile Lesen + 2 Teile Sprachbausteine.',
           assessedCriteria: 'Implizite Aussagen, Autorenposition und komplexe Textstrukturen.',
         },
         {
           module: 'Hören',
-          partsAndDuration: '4 Teile · 40 Minuten',
-          taskSummary: 'Podcast, Interview, Vortrag und Diskussion mit festem Hörlimit.',
+          partsAndDuration: 'Goethe: 4 Teile · 40 Min. | telc: 3 Teile · ca. 20 Min. (Beruf: ca. 40 Min.)',
+          taskSummary:
+            'Goethe: Podcast, Interview, Vortrag und Diskussion. telc: Global-, Detail- und Selektivverstehen (Beruf länger).',
           assessedCriteria: 'Meinungsunterschiede erkennen und Details sicher erfassen.',
         },
       ],
@@ -1493,7 +1517,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
       lead: 'Wir geben keine Bestehensgarantien — sondern ein präzises Werkzeug, um Schwachstellen vor der Prüfung zu erkennen.',
       disclaimerTitle: 'WICHTIGER HINWEIS',
       disclaimerBody:
-        'Richtwert — kein offizielles Prüfungsergebnis. Sprachwerk ist eine unabhängige Trainingsplattform ohne offizielle Verbindung zum Goethe-Institut oder zur telc GmbH.',
+        'Richtwert — kein offizielles Prüfungsergebnis. doycha ist eine unabhängige Trainingsplattform ohne offizielle Verbindung zum Goethe-Institut oder zur telc GmbH.',
       pillars: [
         {
           code: '01 · CEFR-KRITERIEN',
@@ -1698,7 +1722,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           id: 'faq-1',
           question: 'Ist dies eine offizielle Goethe- oder telc-Prüfung?',
           answer:
-            'Nein. Sprachwerk ist eine unabhängige Trainingsplattform. Aufgaben und Kriterien orientieren sich an Goethe/telc und CEFR, das Ergebnis ist jedoch ein Richtwert und kein offizielles Zertifikat.',
+            'Nein. doycha ist eine unabhängige Trainingsplattform. Aufgaben und Kriterien orientieren sich an Goethe/telc und CEFR, das Ergebnis ist jedoch ein Richtwert und kein offizielles Zertifikat.',
         },
         {
           id: 'faq-2',
@@ -1722,7 +1746,7 @@ export const LANDING_COPY: Record<Locale, LandingCopy> = {
           id: 'faq-5',
           question: 'Funktioniert die Plattform auf einfachen Android-Smartphones im 3G/4G-Netz?',
           answer:
-            'Ja. Als schlanke PWA ist Sprachwerk auf mobile Browser optimiert. Bei kurzen Verbindungsabbrüchen greift eine 30-Sekunden-Wiederverbindung; zudem gibt es eine Text-Alternative.',
+            'Ja. Als schlanke PWA ist doycha auf mobile Browser optimiert. Bei kurzen Verbindungsabbrüchen greift eine 30-Sekunden-Wiederverbindung; zudem gibt es eine Text-Alternative.',
         },
         {
           id: 'faq-6',

@@ -52,3 +52,35 @@ class B2BDemoLead(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     students_band: Mapped[str] = mapped_column(String(64), default="10-50", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="new", nullable=False, index=True)  # new|contacted|closed
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class BroadcastCampaign(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
+    """Persisted admin broadcast campaign history."""
+
+    __tablename__ = "admin_broadcast_campaigns"
+
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False, index=True)
+    actor_name: Mapped[str] = mapped_column(String(255), default="Admin", nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), default="telegram", nullable=False)  # telegram|email|both
+    segment: Mapped[str] = mapped_column(String(64), default="all", nullable=False)
+    title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    link_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    link_text: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    targeted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class WeeklyNewsItem(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
+    """Weekly product news items queued for digest emails / Telegram updates."""
+
+    __tablename__ = "admin_weekly_news"
+
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    link_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    link_text: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

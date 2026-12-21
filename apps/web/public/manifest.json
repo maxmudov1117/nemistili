@@ -1,6 +1,6 @@
 {
-  "name": "Sprachwerk — Nemis tili imtihoniga tayyorgarlik",
-  "short_name": "Sprachwerk",
+  "name": "doycha — AI bilan nemis tili",
+  "short_name": "doycha",
   "description": "Goethe va telc A1–C1 formati bo'yicha AI-asosli Sprechen, Schreiben, Lesen va Hören tayyorgarlik platformasi.",
   "start_url": "/",
   "scope": "/",

@@ -28,6 +28,7 @@ class SubscriptionStatus(str, enum.Enum):
     ACTIVE = "active"
     GRACE = "grace"
     PAST_DUE = "past_due"
+    EXPIRED = "expired"
     CANCELED = "canceled"
 
 
@@ -35,20 +36,26 @@ SUBSCRIPTION_TRANSITIONS: dict[str, set[str]] = {
     SubscriptionStatus.TRIAL.value: {
         SubscriptionStatus.ACTIVE.value,
         SubscriptionStatus.GRACE.value,
+        SubscriptionStatus.EXPIRED.value,
         SubscriptionStatus.CANCELED.value,
     },
     SubscriptionStatus.ACTIVE.value: {
         SubscriptionStatus.GRACE.value,
+        SubscriptionStatus.EXPIRED.value,
         SubscriptionStatus.CANCELED.value,
     },
     SubscriptionStatus.GRACE.value: {
         SubscriptionStatus.ACTIVE.value,
         SubscriptionStatus.PAST_DUE.value,
+        SubscriptionStatus.EXPIRED.value,
         SubscriptionStatus.CANCELED.value,
     },
     SubscriptionStatus.PAST_DUE.value: {
         SubscriptionStatus.ACTIVE.value,
         SubscriptionStatus.CANCELED.value,
+    },
+    SubscriptionStatus.EXPIRED.value: {
+        SubscriptionStatus.ACTIVE.value,  # renewal / re-subscription
     },
     SubscriptionStatus.CANCELED.value: {
         SubscriptionStatus.ACTIVE.value,  # re-subscription

@@ -132,7 +132,7 @@ async def test_telegram_deeplink_init_poll_and_confirm(
     assert unknown.status_code == 200
     assert unknown.json() == {"status": "expired"}
 
-    # Simulate Telegram bot receiving plain /start
+    # Simulate Telegram bot receiving /start code (plain /start now opens Mini App)
     sent_messages: list[dict] = []
 
     class _FakeHttp:
@@ -143,7 +143,7 @@ async def test_telegram_deeplink_init_poll_and_confirm(
     update = {
         "update_id": 1001,
         "message": {
-            "text": "/start",
+            "text": "/start code",
             "chat": {"id": 99887766},
             "from": {
                 "id": 99887766,
