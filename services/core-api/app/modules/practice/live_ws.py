@@ -13,16 +13,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.security import decode_token
 from app.modules.analytics_events.schemas import AIRequestLogCreate
 from app.modules.analytics_events.service import AnalyticsService
+from app.modules.billing.service import BillingService
 from app.modules.billing.quota import (
     MAX_LIVE_CALL_SECONDS,
     deduct_speaking_overflow_bonus,
     get_user_quota_summary,
+    is_unlimited_admin,
 )
 from app.modules.identity.models import User
+from app.modules.identity.service import IdentityService
 from app.modules.practice.daily_personas import (
     DAILY_PERSONAS,
     compute_target_reply_level,
@@ -32,9 +36,13 @@ from app.modules.practice.daily_personas import (
     localize_text,
 )
 from app.modules.practice.daily_speaking_service import _detect_vocab_usage
+from app.modules.practice.live_ai import _enforce_ai_guardrails
 from app.modules.practice.models import DailySpeakingSession, DailySpeakingTurn
 
 logger = get_logger("sprachwerk.practice.live_ws")
+
+# Users with an open paid call. Per process: with several API replicas this needs Redis.
+_active_live_users: set[uuid.UUID] = set()
 
 GEMINI_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-latest"
 GEMINI_LIVE_WS_BASE = (
@@ -149,6 +157,12 @@ def build_bilingual_live_instruction(
     )
 
 
+async def _refuse_call(websocket: WebSocket, *, message: str, reason: str) -> None:
+    """Tell an authenticated learner why the call cannot start, then close."""
+    await websocket.send_json({"type": "error", "message": message})
+    await websocket.close(code=1013, reason=reason)
+
+
 async def handle_daily_live_websocket(
     websocket: WebSocket,
     *,
@@ -162,8 +176,14 @@ async def handle_daily_live_websocket(
     try:
         payload = decode_token((token or "").strip(), expected_type="access")
         user_id = uuid.UUID(payload["sub"])
+        device_session_id = uuid.UUID(payload["sid"])
     except Exception:
         await websocket.close(code=4401, reason="Unauthorized")
+        return
+
+    device_session = await IdentityService(db).get_active_session(device_session_id)
+    if not device_session or device_session.user_id != user_id:
+        await websocket.close(code=4401, reason="Session revoked")
         return
 
     # 2. Verify session exists & belongs to caller (IDOR protection)
@@ -180,14 +200,30 @@ async def handle_daily_live_websocket(
         return
 
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if not user:
+    if not user or not user.is_active or user.deleted_at is not None:
         await websocket.close(code=4401, reason="User not found")
+        return
+    if user.requires_parental_consent and not user.parental_consent_granted:
+        await websocket.close(code=4403, reason="Parental consent required")
         return
 
     settings = get_settings()
     api_key = (settings.GEMINI_API_KEY or "").strip()
     if not api_key:
         await websocket.close(code=4503, reason="GEMINI_API_KEY not configured")
+        return
+
+    # Free-tier kill switch and daily AI budget apply to voice calls like any other AI request
+    try:
+        await _enforce_ai_guardrails(
+            db,
+            user_id=user_id,
+            is_premium=is_unlimited_admin(user) or await BillingService(db).is_user_premium(user_id),
+            skip_per_request_free_limit=True,
+        )
+    except AppError as exc:
+        await websocket.accept()
+        await _refuse_call(websocket, message=exc.message, reason=exc.code)
         return
 
     # Check real speaking minutes quota before opening paid Gemini Live connection
@@ -251,6 +287,18 @@ async def handle_daily_live_websocket(
         "audio_out": 0,
         "text_out": 0,
     }
+
+    # Return the DB connection to the pool; a call can last minutes before the first saved turn.
+    await db.commit()
+
+    if user_id in _active_live_users:
+        await _refuse_call(
+            websocket,
+            message="Sizda boshqa jonli suhbat ochiq. Avval uni yakunlang.",
+            reason="LIVE_CALL_ALREADY_ACTIVE",
+        )
+        return
+    _active_live_users.add(user_id)
 
     try:
         async with websockets.connect(
@@ -509,43 +557,46 @@ async def handle_daily_live_websocket(
         except Exception:
             pass
     finally:
-        if call_started_mono is not None:
-            elapsed_sec = max(1, int(time.monotonic() - call_started_mono))
-            try:
-                session.duration_sec = int(session.duration_sec or 0) + elapsed_sec
-                await deduct_speaking_overflow_bonus(db, user, elapsed_sec)
+        try:
+            if call_started_mono is not None:
+                elapsed_sec = max(1, int(time.monotonic() - call_started_mono))
+                try:
+                    session.duration_sec = int(session.duration_sec or 0) + elapsed_sec
+                    await deduct_speaking_overflow_bonus(db, user, elapsed_sec)
 
-                total_in = usage_totals["prompt_tokens"]
-                total_out = usage_totals["response_tokens"]
-                # If Gemini closed before emitting usageMetadata, estimate from 25 tok/sec baseline
-                if total_in == 0 and total_out == 0:
-                    total_in = int(elapsed_sec * 12)
-                    total_out = int(elapsed_sec * 13)
+                    total_in = usage_totals["prompt_tokens"]
+                    total_out = usage_totals["response_tokens"]
+                    # If Gemini closed before emitting usageMetadata, estimate from 25 tok/sec baseline
+                    if total_in == 0 and total_out == 0:
+                        total_in = int(elapsed_sec * 12)
+                        total_out = int(elapsed_sec * 13)
 
-                cost_tiyin = _compute_live_cost_tiyin(
-                    audio_in=usage_totals["audio_in"],
-                    text_in=usage_totals["text_in"],
-                    audio_out=usage_totals["audio_out"],
-                    text_out=usage_totals["text_out"],
-                    total_in=total_in,
-                    total_out=total_out,
-                )
+                    cost_tiyin = _compute_live_cost_tiyin(
+                        audio_in=usage_totals["audio_in"],
+                        text_in=usage_totals["text_in"],
+                        audio_out=usage_totals["audio_out"],
+                        text_out=usage_totals["text_out"],
+                        total_in=total_in,
+                        total_out=total_out,
+                    )
 
-                await AnalyticsService(db).log_ai_request(
-                    user.id,
-                    AIRequestLogCreate(
-                        trace_id=f"live:{session.id}",
-                        module_code="daily_speaking",
-                        model_name=GEMINI_LIVE_MODEL,
-                        prompt_version="live_v2",
-                        latency_ms=elapsed_sec * 1000,
-                        input_tokens=total_in,
-                        output_tokens=total_out,
-                        estimated_cost_tiyin=cost_tiyin,
-                        status="success",
-                    ),
-                )
-                await db.commit()
-            except Exception as fin_exc:
-                await db.rollback()
-                logger.warning("Failed to finalize live WS telemetry/quota", extra={"error": str(fin_exc)})
+                    await AnalyticsService(db).log_ai_request(
+                        user.id,
+                        AIRequestLogCreate(
+                            trace_id=f"live:{session.id}",
+                            module_code="daily_speaking",
+                            model_name=GEMINI_LIVE_MODEL,
+                            prompt_version="live_v2",
+                            latency_ms=elapsed_sec * 1000,
+                            input_tokens=total_in,
+                            output_tokens=total_out,
+                            estimated_cost_tiyin=cost_tiyin,
+                            status="success",
+                        ),
+                    )
+                    await db.commit()
+                except Exception as fin_exc:
+                    await db.rollback()
+                    logger.warning("Failed to finalize live WS telemetry/quota", extra={"error": str(fin_exc)})
+        finally:
+            _active_live_users.discard(user_id)

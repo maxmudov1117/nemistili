@@ -305,6 +305,86 @@ async def test_live_result_is_visible_only_to_owner(client: AsyncClient, db_sess
     assert (await client.get("/v1/attempts/r-legacy", headers=_h(admin))).status_code == 200
 
 
+@pytest.fixture
+def live_upstream(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Any attempt to open the paid Gemini socket is recorded, then fails."""
+    import websockets
+
+    connect = MagicMock(side_effect=RuntimeError("upstream must not be reached"))
+    monkeypatch.setattr(websockets, "connect", connect)
+    monkeypatch.setattr(get_settings(), "GEMINI_API_KEY", "test-gemini-key")
+    return connect
+
+
+async def _open_call(db: AsyncSession, token: str, session_id: uuid.UUID) -> MagicMock:
+    ws = MagicMock()
+    ws.accept, ws.close, ws.send_json = AsyncMock(), AsyncMock(), AsyncMock()
+    await live_ws.handle_daily_live_websocket(ws, session_id=session_id, token=token, locale="uz", db=db)
+    return ws
+
+
+async def _live_session(db: AsyncSession, uid: str) -> uuid.UUID:
+    row = DailySpeakingSession(user_id=uuid.UUID(uid), persona_id="max-barista", mission_id="max-wrong-coffee")
+    db.add(row)
+    await db.commit()
+    return row.id
+
+
+@pytest.mark.asyncio
+async def test_live_call_allowed_for_valid_user(db_session: AsyncSession, live_upstream: MagicMock):
+    uid, token = await create_user_and_token(db_session)
+    sid = await _live_session(db_session, uid)
+    await _open_call(db_session, token, sid)
+    live_upstream.assert_called_once()
+    # The slot is released even though the call failed.
+    await _open_call(db_session, token, sid)
+    assert live_upstream.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["revoked", "inactive", "minor", "budget", "kill_switch", "parallel"])
+async def test_live_call_is_refused(
+    db_session: AsyncSession, live_upstream: MagicMock, monkeypatch: pytest.MonkeyPatch, case: str
+):
+    uid, token = await create_user_and_token(db_session)
+    sid = await _live_session(db_session, uid)
+    user = await _get_user(db_session, uid)
+    expected = {"revoked": 4401, "inactive": 4401, "minor": 4403}.get(case, 1013)
+
+    if case == "revoked":
+        for s in (await db_session.execute(select(DeviceSession))).scalars():
+            s.revoked_at = utcnow()
+    elif case == "inactive":
+        user.is_active = False
+    elif case == "minor":
+        user.requires_parental_consent, user.parental_consent_granted = True, False
+    elif case == "budget":
+        db_session.add(
+            AIRequestLog(
+                trace_id="t", pseudonym_id="p", module_code="x", model_name="m",
+                prompt_version="v", latency_ms=1, estimated_cost_tiyin=2_000_000_000, status="success",
+            )
+        )
+    elif case == "kill_switch":
+        from app.modules.admin_cms.service import AdminCMSService
+
+        real = AdminCMSService.get_ai_controls
+
+        async def paused(self):
+            controls = await real(self)
+            controls.free_tier_kill_switch = True
+            return controls
+
+        monkeypatch.setattr(AdminCMSService, "get_ai_controls", paused)
+    elif case == "parallel":
+        monkeypatch.setattr(live_ws, "_active_live_users", {uuid.UUID(uid)})
+    await db_session.commit()
+
+    ws = await _open_call(db_session, token, sid)
+    live_upstream.assert_not_called()
+    assert ws.close.call_args.kwargs["code"] == expected
+
+
 def test_bilingual_tts_sends_key_in_header():
     from app.modules.practice import tts_helper
 
