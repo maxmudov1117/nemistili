@@ -839,6 +839,8 @@ class IdentityService:
         preferred_locale: str | None = None,
         target_cefr_level: str | None = None,
         target_exam_date: date | None = None,
+        practice_days_per_week: int | None = None,
+        daily_practice_minutes: int | None = None,
     ) -> User:
         if full_name is not None:
             user.full_name = full_name
@@ -850,6 +852,10 @@ class IdentityService:
             user.target_cefr_level = target_cefr_level
         if target_exam_date is not None:
             user.target_exam_date = target_exam_date
+        if practice_days_per_week is not None:
+            user.practice_days_per_week = practice_days_per_week
+        if daily_practice_minutes is not None:
+            user.daily_practice_minutes = daily_practice_minutes
         await self.db.flush()
         return user
 

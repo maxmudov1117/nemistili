@@ -97,7 +97,7 @@ async def test_weekly_learning_plan_and_self_only_progress(client: AsyncClient, 
     plan_resp = await client.post("/v1/learning-plan/weekly", headers=headers)
     assert plan_resp.status_code == 201
     plan = plan_resp.json()
-    assert len(plan["items"]) == 4  # default weak skills
+    assert 1 <= len(plan["items"]) <= 5  # only the days left this week
 
     first_item_id = plan["items"][0]["id"]
     comp = await client.post(f"/v1/learning-plan/items/{first_item_id}/complete", headers=headers)
@@ -118,7 +118,7 @@ async def test_auto_get_weekly_plan_and_toggle(client: AsyncClient, db_session: 
     p1 = await client.get("/v1/learning-plan/weekly", headers=headers)
     assert p1.status_code == 200
     plan1 = p1.json()
-    assert len(plan1["items"]) >= 4
+    assert 1 <= len(plan1["items"]) <= 5
 
     # Second GET returns the exact same active plan
     p2 = await client.get("/v1/learning-plan/weekly", headers=headers)

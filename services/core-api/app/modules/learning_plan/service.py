@@ -21,6 +21,30 @@ DEFAULT_WEAK_SKILLS = [
 ]
 
 
+DEFAULT_DAYS_PER_WEEK = 5
+DEFAULT_MINUTES = 20
+_TASHKENT_OFFSET = timedelta(hours=5)
+# Rest days between sessions when the whole week is still ahead
+_FULL_WEEK_DAYS = {1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5]}
+
+
+def _local_today() -> date:
+    """Today in Tashkent, so that weeks and days match the learner's calendar."""
+    return (utcnow() + _TASHKENT_OFFSET).date()
+
+
+def pick_practice_days(days_per_week: int, today: int, busy: set[int]) -> list[int]:
+    """Choose weekdays (1 = Monday) from today on, spread evenly.
+
+    `busy` holds days that already have finished work; they count toward the weekly goal.
+    """
+    if today == 1 and not busy:
+        return _FULL_WEEK_DAYS.get(days_per_week, list(range(1, days_per_week + 1)))
+    free = [day for day in range(today, 8) if day not in busy]
+    count = min(max(0, days_per_week - len(busy)), len(free))
+    return [free[i * len(free) // count] for i in range(count)]
+
+
 class LearningPlanService:
     """Declared internal service interface for the `learning_plan` module."""
 
@@ -88,10 +112,16 @@ class LearningPlanService:
         return streak
 
     async def generate_weekly_plan(self, user_id: uuid.UUID, target_cefr: str = "B1") -> LearningPlanOut:
-        today = utcnow().date()
+        from app.modules.identity.service import IdentityService
+
+        user = await IdentityService(self.db).get_user_by_id(user_id)
+        days_per_week = (user.practice_days_per_week if user else None) or DEFAULT_DAYS_PER_WEEK
+        minutes = (user.daily_practice_minutes if user else None) or DEFAULT_MINUTES
+        today = _local_today()
         week_start = today - timedelta(days=today.weekday())
 
         # Archive any previous active plan for this week so regenerating stays clean
+        finished: list[PlanItem] = []
         old_stmt = select(LearningPlan).where(
             LearningPlan.user_id == user_id,
             LearningPlan.week_start_date == week_start,
@@ -100,6 +130,10 @@ class LearningPlanService:
         )
         for old_plan in (await self.db.execute(old_stmt)).scalars().all():
             old_plan.status = "archived"
+            done_stmt = select(PlanItem).where(
+                PlanItem.plan_id == old_plan.id, PlanItem.completed.is_(True), PlanItem.deleted_at.is_(None)
+            )
+            finished.extend((await self.db.execute(done_stmt)).scalars().all())
 
         weak_stmt = (
             select(SkillState)
@@ -129,19 +163,43 @@ class LearningPlanService:
                 focus_list.append((skill, mod))
 
         items: list[PlanItem] = []
-        for idx, (skill, mod) in enumerate(focus_list[:5], start=1):
+
+        def add_item(day: int, skill: str, mod: str, item_minutes: int, title: str, description: str, done: bool):
             item = PlanItem(
                 plan_id=plan.id,
-                day_of_week=idx,
+                day_of_week=day,
                 skill_focus=skill,
                 recommended_module=mod,
-                title_uz=f"{idx}-kun: {skill} mashqi ({target_cefr})",
-                description_uz=f"Zaif ko'nikmani kuchaytirish uchun {mod} modulida 20 daqiqalik maqsadli mashq.",
-                estimated_minutes=20,
-                completed=False,
+                title_uz=title,
+                description_uz=description,
+                estimated_minutes=item_minutes,
+                completed=done,
             )
             self.db.add(item)
             items.append(item)
+
+        # Finished work stays visible when the plan is rebuilt
+        for old in finished:
+            add_item(
+                old.day_of_week, old.skill_focus, old.recommended_module, old.estimated_minutes,
+                old.title_uz, old.description_uz, True,
+            )
+
+        done_skills = {old.skill_focus for old in finished}
+        # Skills not practised yet this week come first, each group weakest first
+        focus_list = [f for f in focus_list if f[0] not in done_skills] + [
+            f for f in focus_list if f[0] in done_skills
+        ]
+        days = pick_practice_days(days_per_week, today.isoweekday(), {old.day_of_week for old in finished})
+        for idx, day in enumerate(days):
+            skill, mod = focus_list[idx % len(focus_list)]
+            add_item(
+                day, skill, mod, minutes,
+                f"{day}-kun: {skill} mashqi ({target_cefr})",
+                f"Zaif ko'nikmani kuchaytirish uchun {mod} modulida {minutes} daqiqalik maqsadli mashq.",
+                False,
+            )
+        items.sort(key=lambda item: item.day_of_week)
 
         await self.db.flush()
         return LearningPlanOut(
@@ -153,24 +211,39 @@ class LearningPlanService:
             items=[PlanItemOut.model_validate(i) for i in items],
         )
 
-    async def get_or_create_current_weekly_plan(
-        self, user_id: uuid.UUID, target_cefr: str = "B1"
-    ) -> LearningPlanOut:
-        today = utcnow().date()
-        week_start = today - timedelta(days=today.weekday())
-
-        plan_stmt = (
+    async def _current_plan(self, user_id: uuid.UUID) -> LearningPlan | None:
+        today = _local_today()
+        stmt = (
             select(LearningPlan)
             .where(
                 LearningPlan.user_id == user_id,
-                LearningPlan.week_start_date == week_start,
+                LearningPlan.week_start_date == today - timedelta(days=today.weekday()),
                 LearningPlan.status == "active",
                 LearningPlan.deleted_at.is_(None),
             )
             .order_by(LearningPlan.created_at.desc())
             .limit(1)
         )
-        plan = (await self.db.execute(plan_stmt)).scalar_one_or_none()
+        return (await self.db.execute(stmt)).scalar_one_or_none()
+
+    async def reschedule_current_week(self, user_id: uuid.UUID, target_cefr: str = "B1") -> None:
+        """Apply a changed schedule. Without a plan yet, the next visit creates one."""
+        if await self._current_plan(user_id) is not None:
+            await self.generate_weekly_plan(user_id, target_cefr=target_cefr)
+
+    async def get_week_counts(self, user_id: uuid.UUID, days_per_week: int | None) -> tuple[int, int]:
+        """Finished and planned exercises of this week; read-only."""
+        plan = await self._current_plan(user_id)
+        if plan is None:
+            return 0, days_per_week or DEFAULT_DAYS_PER_WEEK
+        stmt = select(PlanItem.completed).where(PlanItem.plan_id == plan.id, PlanItem.deleted_at.is_(None))
+        done = list((await self.db.execute(stmt)).scalars().all())
+        return sum(done), len(done)
+
+    async def get_or_create_current_weekly_plan(
+        self, user_id: uuid.UUID, target_cefr: str = "B1"
+    ) -> LearningPlanOut:
+        plan = await self._current_plan(user_id)
         if not plan:
             return await self.generate_weekly_plan(user_id, target_cefr=target_cefr)
 
@@ -245,7 +318,9 @@ class LearningPlanService:
                     await self.db.flush()
                 return PlanItemOut.model_validate(ex)
 
-        next_day = min(7, len(existing_items) + 1)
+        today = _local_today().isoweekday()
+        taken = {ex.day_of_week for ex in existing_items}
+        next_day = next((day for day in range(today, 8) if day not in taken), today)
         new_item = PlanItem(
             plan_id=plan_out.id,
             day_of_week=next_day,
