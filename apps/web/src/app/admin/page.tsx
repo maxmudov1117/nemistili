@@ -16,6 +16,10 @@ import { AdminSafetyTab } from '@/components/admin/AdminSafetyTab';
 import { AdminHealthTab } from '@/components/admin/AdminHealthTab';
 import { AdminBroadcastTab } from '@/components/admin/AdminBroadcastTab';
 import { AdminCmsTab } from '@/components/admin/AdminCmsTab';
+import { AdminPasswordForm } from '@/components/admin/AdminPasswordForm';
+import { AdminPasswordGate } from '@/components/admin/AdminPasswordGate';
+import { ADMIN_PASSWORD_COPY } from '@/lib/i18n/adminPasswordCopy';
+import type { AuthUser } from '@/lib/api';
 
 type AdminTab =
   | 'overview'
@@ -56,9 +60,14 @@ function formatTashkentClock(now: Date): string {
   }
 }
 
+function isAdminUser(user: AuthUser | null): boolean {
+  return Boolean(user?.roles?.some((r) => ['super_admin', 'content_editor', 'support'].includes(r)));
+}
+
 function AdminSuiteInner() {
   const { user, loading: authLoading, logout, refreshUser } = useAuth();
-  const { formatCurrencyUZS } = useI18n();
+  const { formatCurrencyUZS, locale } = useI18n();
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -81,9 +90,7 @@ function AdminSuiteInner() {
   const [selfPhone, setSelfPhone] = useState('');
   const [selfSaving, setSelfSaving] = useState(false);
 
-  const isAdmin = Boolean(
-    user?.roles?.some((r) => ['super_admin', 'content_editor', 'support'].includes(r))
-  );
+  const isAdmin = isAdminUser(user);
 
   useEffect(() => {
     setClock(formatTashkentClock(new Date()));
@@ -238,6 +245,9 @@ function AdminSuiteInner() {
             </svg>
             Yangilash
           </button>
+          <button type="button" className="sw-admin-banner-btn" onClick={() => setPasswordOpen(true)}>
+            {ADMIN_PASSWORD_COPY[locale].changeTitle}
+          </button>
           <button type="button" className="sw-admin-banner-btn" onClick={logout}>
             Chiqish
           </button>
@@ -323,6 +333,18 @@ function AdminSuiteInner() {
         />
       )}
 
+      {passwordOpen && (
+        <div className="sw-modal-overlay" role="dialog" aria-modal="true" aria-label={ADMIN_PASSWORD_COPY[locale].changeTitle}>
+          <div className="sw-modal-card">
+            <AdminPasswordForm
+              mode="change"
+              onDone={() => setPasswordOpen(false)}
+              onCancel={() => setPasswordOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Admin Self Profile Modal */}
       {profileOpen && (
         <div className="sw-modal-overlay" onClick={() => setProfileOpen(false)}>
@@ -355,10 +377,19 @@ function AdminSuiteInner() {
   );
 }
 
+function GatedAdminSuite() {
+  const { user, loading } = useAuth();
+  return (
+    <AdminPasswordGate isAdmin={!loading && isAdminUser(user)}>
+      <AdminSuiteInner />
+    </AdminPasswordGate>
+  );
+}
+
 export default function AdminPanelPage() {
   return (
     <Suspense fallback={<div className="container sw-admin-shell"><div className="skeleton" style={{ height: '92px', borderRadius: '22px' }} /></div>}>
-      <AdminSuiteInner />
+      <GatedAdminSuite />
     </Suspense>
   );
 }

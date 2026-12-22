@@ -146,12 +146,17 @@ export interface StudentRecord {
   submittedAt: string;
 }
 
+/** Fired when the server asks for the admin panel password again (ADR-004). */
+export const ADMIN_LOCKED_EVENT = 'doycha:admin-locked';
+
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -342,8 +347,10 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
       const errBody = await res.json();
+      if (typeof errBody?.code === 'string') code = errBody.code;
       if (typeof errBody?.detail === 'string') {
         detail = errBody.detail;
       } else if (typeof errBody?.message === 'string') {
@@ -354,7 +361,10 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     } catch {
       // Non-JSON error body
     }
-    throw new ApiError(res.status, detail);
+    if (code === 'ADMIN_PASSWORD_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(ADMIN_LOCKED_EVENT));
+    }
+    throw new ApiError(res.status, detail, code);
   }
 
   if (res.status === 204) {
@@ -366,6 +376,35 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     return undefined as T;
   }
   return JSON.parse(text) as T;
+}
+
+// ---------- Admin Panel Password (ADR-004) ----------
+
+export interface AdminPasswordStatus {
+  password_set: boolean;
+  unlocked: boolean;
+  locked_until?: string | null;
+}
+
+export async function fetchAdminPasswordStatus(): Promise<AdminPasswordStatus> {
+  return apiFetch<AdminPasswordStatus>('/auth/admin-password', { method: 'GET' });
+}
+
+export async function setAdminPassword(
+  newPassword: string,
+  currentPassword?: string
+): Promise<AdminPasswordStatus> {
+  return apiFetch<AdminPasswordStatus>('/auth/admin-password', {
+    method: 'POST',
+    body: JSON.stringify({ new_password: newPassword, current_password: currentPassword }),
+  });
+}
+
+export async function verifyAdminPassword(password: string): Promise<AdminPasswordStatus> {
+  return apiFetch<AdminPasswordStatus>('/auth/admin-password/verify', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
 }
 
 // ---------- Auth Endpoints ----------
