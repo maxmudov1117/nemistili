@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12" # same as the service Dockerfiles
+
+jobs:
+  core-api:
+    name: Core API
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/core-api/pyproject.toml
+      - run: pip install -e "services/core-api[dev]"
+      - name: Ruff (syntax errors and undefined names)
+        run: ruff check --select E9,F63,F7,F82 services tests
+      - name: Unit and integration tests
+        working-directory: services/core-api
+        run: pytest -q
+      - name: OpenAPI contract tests
+        env:
+          CONTRACT_INPROCESS: "1"
+        run: pytest -q tests/contract/test_openapi_contract.py
+
+  migrations:
+    name: Migrations (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/core-api/pyproject.toml
+      - run: pip install -e services/core-api
+      - name: Upgrade, downgrade one step, upgrade again
+        working-directory: services/core-api
+        env:
+          DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
+        run: |
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+
+  ai-gateway:
+    name: AI Gateway
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/ai-gateway/pyproject.toml
+      - run: pip install -e "services/ai-gateway[dev]"
+      - working-directory: services/ai-gateway
+        run: pytest -q
+      - name: Gold set regression
+        run: python tests/ai_regression/run_ai_regression.py
+
+  voice-gateway:
+    name: Voice Gateway
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      AI_PRIMARY_PROVIDER: mock
+      PYTHONPATH: ${{ github.workspace }}/services/ai-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/voice-gateway/pyproject.toml
+      - run: pip install -e "services/voice-gateway[dev]"
+      - name: Unit tests
+        working-directory: services/voice-gateway
+        run: pytest -q
+      - name: Throttle and resume tests against a gateway on real Redis
+        env:
+          REDIS_URL: redis://localhost:6379/0
+        run: |
+          (cd services/voice-gateway && exec uvicorn app.main:app --port 8001) > gateway.log 2>&1 &
+          curl -sf --retry 20 --retry-delay 1 --retry-connrefused http://localhost:8001/health
+          pytest -q tests/voice/test_voice_throttle_and_resume.py || { cat gateway.log; exit 1; }
+
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # same as apps/web/Dockerfile
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      # `high` cannot pass yet: Next 15 pins a postcss version with an open advisory.
+      - run: npm audit --omit=dev --audit-level=critical
+
+  compose:
+    name: Compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env && docker compose config --quiet
