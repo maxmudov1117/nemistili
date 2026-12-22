@@ -4,6 +4,8 @@ import React from 'react';
 import { useAuth } from '@/lib/auth/context';
 import { LandingPage } from '@/components/LandingPage';
 import { LearnerDashboard } from '@/components/LearnerDashboard';
+import { TmaHome } from '@/components/TmaHome';
+import { useTelegram } from '@/lib/telegram/context';
 
 /**
  * The landing is rendered on the server so search engines and link previews see it.
@@ -12,8 +14,9 @@ import { LearnerDashboard } from '@/components/LearnerDashboard';
  */
 export default function HomePage() {
   const { user, loading } = useAuth();
+  const { isMiniApp } = useTelegram();
 
-  if (user && !loading) return <LearnerDashboard />;
+  if (user && !loading) return isMiniApp ? <TmaHome /> : <LearnerDashboard />;
 
   return (
     <>
