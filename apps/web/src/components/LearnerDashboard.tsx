@@ -4,9 +4,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth/context';
 import { useI18n } from '@/lib/i18n/context';
+import { topicName } from '@/lib/i18n/topicCopy';
 import { CefrScaleBar } from '@/components/CefrScaleBar';
 import { PersonaAvatar } from '@/components/PersonaAvatar';
-import { fetchDashboard, updateMyProfile, type DashboardData } from '@/lib/api';
+import { fetchDashboard, updateMyProfile, type DashboardData, type DashboardWeakSkill } from '@/lib/api';
 
 const HERO_PERSONA_IDS = [
   'anna-baeckerei',
@@ -189,7 +190,7 @@ const DASH_COPY = {
   },
 } as const;
 
-const DEFAULT_WEAK_SKILLS = [
+const DEFAULT_WEAK_SKILLS: DashboardWeakSkill[] = [
   { topic: 'Perfekt (haben / sein)', note: 'Harakat fe’llari bilan yordamchi fe’l tanlash' },
   { topic: 'Nebensätze (weil, obwohl)', note: 'Ergash gapda fe’lni oxiriga qo‘yish' },
   { topic: 'Konjunktiv II (könnten, würden)', note: 'Sprechen’da muloyim taklif bildirish' },
@@ -788,7 +789,7 @@ export function LearnerDashboard() {
                 >
                   <div className="stack-xs">
                     <span lang="de" className="small" style={{ fontWeight: 700 }}>
-                      0{idx + 1} · {item.topic}
+                      0{idx + 1} · {topicName(item.topic_code, locale, item.topic)}
                     </span>
                     {item.note && <span className="xs muted">{item.note}</span>}
                   </div>

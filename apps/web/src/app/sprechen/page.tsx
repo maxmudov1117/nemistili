@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useI18n } from '@/lib/i18n/context';
+import { topicName } from '@/lib/i18n/topicCopy';
 import { useTelegram } from '@/lib/telegram/context';
 import { useVoiceRecorder } from '@/lib/useVoiceRecorder';
 import {
@@ -241,6 +242,7 @@ function SprechenContent() {
   const initialModeParam = searchParams.get('mode');
   const initialLevelParam = searchParams.get('level');
   const initialPersonaParam = searchParams.get('persona');
+  const initialFocusParam = searchParams.get('focus');
 
   const [activeTab, setActiveTab] = useState<'daily' | 'exam'>(
     initialModeParam === 'exam' ? 'exam' : 'daily'
@@ -271,6 +273,7 @@ function SprechenContent() {
   const [selectedDialogueMode, setSelectedDialogueMode] = useState<
     'mission' | 'free_chat' | 'grammar_topic' | 'exam_prep'
   >('mission');
+  const [focusTopic, setFocusTopic] = useState<string | null>(null);
   const [selectedLearnerLevel, setSelectedLearnerLevel] = useState<'A1' | 'A2' | 'B1' | 'B2' | 'C1'>('B1');
   const [dailySession, setDailySession] = useState<DailySessionState | null>(null);
   const [dailyCallStarted, setDailyCallStarted] = useState(false);
@@ -501,6 +504,7 @@ function SprechenContent() {
           persona_id: persona.id,
           mission_id: chosenMission,
           dialogue_mode: opts?.dialogueMode ?? selectedDialogueMode,
+          focus_topic: focusTopic ?? undefined,
           learner_level: opts?.learnerLevel ?? selectedLearnerLevel,
           voice_gender: chosenVoice,
           force_new: opts?.forceNew ?? true,
@@ -517,20 +521,26 @@ function SprechenContent() {
         setDailyBusy(false);
       }
     },
-    [apiLocale, selectedDialogueMode, selectedLearnerLevel, selectedMissions, stopDailySpeech, voiceByPersona]
+    [apiLocale, focusTopic, selectedDialogueMode, selectedLearnerLevel, selectedMissions, stopDailySpeech, voiceByPersona]
   );
 
   // Auto-open 2-step setup modal if ?persona=... passed from Main Page
   useEffect(() => {
-    if (!initialPersonaParam || !overview || dailySession) return;
-    if (autoStartedPersonaRef.current === initialPersonaParam) return;
-    const found = overview.personas.find((p) => p.id === initialPersonaParam);
+    const focus = topicName(initialFocusParam, locale) ? initialFocusParam : null;
+    if ((!initialPersonaParam && !focus) || !overview || dailySession) return;
+    const autoStartKey = `${initialPersonaParam ?? ''}|${focus ?? ''}`;
+    if (autoStartedPersonaRef.current === autoStartKey) return;
+    const found =
+      overview.personas.find((p) => p.id === initialPersonaParam) ?? (focus ? overview.personas[0] : undefined);
     if (found) {
-      autoStartedPersonaRef.current = initialPersonaParam;
+      autoStartedPersonaRef.current = autoStartKey;
+      setFocusTopic(focus);
+      if (focus) setSelectedDialogueMode('grammar_topic');
       setSetupModalPersona(found);
-      setSetupStep(1);
+      // A planned topic already answers the first question: what to practise
+      setSetupStep(focus ? 2 : 1);
     }
-  }, [initialPersonaParam, overview, dailySession]);
+  }, [initialPersonaParam, initialFocusParam, locale, overview, dailySession]);
 
   // Daily timer (starts only once user clicks the big Start button inside the card)
   useEffect(() => {
@@ -1252,6 +1262,7 @@ function SprechenContent() {
                           type="button"
                           disabled={dailyBusy}
                           onClick={() => {
+                            setFocusTopic(null);
                             setSetupModalPersona(p);
                             setSetupStep(1);
                           }}
@@ -1311,7 +1322,7 @@ function SprechenContent() {
                           <strong>
                             {setupStep === 1
                               ? t.sprechen.daily.setupGoalTitle
-                              : t.sprechen.daily.setupLevelTitle}
+                              : topicName(focusTopic, locale, t.sprechen.daily.setupLevelTitle)}
                           </strong>
                           <span>
                             {setupModalPersona.name} ·{' '}
@@ -1377,6 +1388,7 @@ function SprechenContent() {
                               className="tma-ios-row tma-sheet-mode-row"
                               onClick={() => {
                                 haptic.select();
+                                setFocusTopic(null);
                                 setSelectedDialogueMode(item.id);
                                 setSetupStep(2);
                               }}
@@ -1615,6 +1627,7 @@ function SprechenContent() {
                               key={item.id}
                               type="button"
                               onClick={() => {
+                                setFocusTopic(null);
                                 setSelectedDialogueMode(item.id);
                                 setSetupStep(2);
                               }}
@@ -1687,7 +1700,7 @@ function SprechenContent() {
                       <>
                         <div className="stack-xs" style={{ textAlign: 'center' }}>
                           <h2 style={{ fontSize: '1.45rem', fontWeight: 700 }}>
-                            {t.sprechen.daily.setupLevelTitle}
+                            {topicName(focusTopic, locale, t.sprechen.daily.setupLevelTitle)}
                           </h2>
                           <div
                             style={{
@@ -1876,7 +1889,9 @@ function SprechenContent() {
             const voiceGender: 'male' | 'female' =
               dailySession.voice_gender === 'female' ? 'female' : 'male';
             const modeLabel =
-              dailySession.dialogue_mode === 'free_chat'
+              dailySession.focus_topic
+                ? topicName(dailySession.focus_topic, locale, t.sprechen.daily.modeGrammarTitle)
+                : dailySession.dialogue_mode === 'free_chat'
                 ? t.sprechen.daily.modeFreeChatTitle
                 : dailySession.dialogue_mode === 'grammar_topic'
                 ? t.sprechen.daily.modeGrammarTitle

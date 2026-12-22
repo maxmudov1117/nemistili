@@ -872,6 +872,7 @@ export interface DashboardWeakSkill {
   topic: string;
   note: string;
   module?: string;
+  topic_code?: string | null;
 }
 
 export interface DailySpeakingTodayStats {
@@ -1171,6 +1172,7 @@ export async function fetchDashboard(): Promise<DashboardData> {
         topic: String(w.topic ?? w.skill_key ?? w.skill ?? w.name ?? ''),
         note: String(w.note ?? w.description ?? ''),
         module: typeof w.module === 'string' ? w.module : undefined,
+        topic_code: typeof w.topic_code === 'string' ? w.topic_code : null,
       };
     }),
   };
@@ -1343,6 +1345,7 @@ export interface LearningSkillState {
   mastery_score: number;
   practice_count: number;
   is_weak: boolean;
+  topic_code?: string | null;
 }
 
 export interface LearningPlanItem {
@@ -1350,6 +1353,7 @@ export interface LearningPlanItem {
   day_of_week: number;
   skill_focus: string;
   recommended_module: string;
+  topic_code?: string | null;
   title_uz: string;
   description_uz: string;
   estimated_minutes: number;
@@ -2847,6 +2851,7 @@ export interface DailySessionState {
   persona: DailyPersona;
   mission: DailyPersonaMission;
   dialogue_mode: 'mission' | 'free_chat' | 'grammar_topic' | 'exam_prep' | string;
+  focus_topic?: string | null;
   learner_level: string;
   target_reply_level: string;
   voice_gender: 'male' | 'female' | string;
@@ -2879,6 +2884,7 @@ export async function createDailySpeakingSession(payload: {
   persona_id: string;
   mission_id?: string;
   dialogue_mode?: 'mission' | 'free_chat' | 'grammar_topic' | 'exam_prep';
+  focus_topic?: string;
   learner_level?: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
   voice_gender?: 'male' | 'female';
   force_new?: boolean;
