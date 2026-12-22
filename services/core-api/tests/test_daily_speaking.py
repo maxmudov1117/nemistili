@@ -445,3 +445,36 @@ async def test_daily_speaking_super_admin_has_unlimited_sessions(
     ov = await client.get("/v1/practice/daily-speaking/personas?locale=uz", headers=headers)
     assert ov.status_code == 200
     assert ov.json()["is_premium"] is True
+
+
+@pytest.mark.asyncio
+async def test_text_turn_uses_gemini_reply_when_configured(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """The learner must get the model's reply, not the canned fallback."""
+    from app.core.config import get_settings
+    from app.modules.practice import daily_speaking_service
+
+    _, token = await create_user_and_token(db_session, phone="+998905550077")
+    headers = {"Authorization": f"Bearer {token}"}
+    calls: list[dict] = []
+
+    async def fake_gemini(**kwargs):
+        calls.append(kwargs)
+        return {"persona_reply_de": "Antwort vom Modell.", "is_natural": True}
+
+    monkeypatch.setattr(daily_speaking_service, "call_gemini_json", fake_gemini)
+    monkeypatch.setattr(get_settings(), "GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(get_settings(), "APP_ENV", "development")
+
+    created = await client.post(
+        "/v1/practice/daily-speaking/sessions", json={"persona_id": "max-barista"}, headers=headers
+    )
+    turn = await client.post(
+        f"/v1/practice/daily-speaking/sessions/{created.json()['session_id']}/turn",
+        json={"learner_text": "Ich möchte einen Kaffee.", "duration_sec": 5},
+        headers=headers,
+    )
+    assert turn.status_code == 200, turn.text
+    assert len(calls) == 1 and calls[0]["is_premium"] is False
+    assert turn.json()["turns"][-1]["persona_reply_de"] == "Antwort vom Modell."

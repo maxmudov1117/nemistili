@@ -660,7 +660,8 @@ class DailySpeakingService:
                     raise
                 logger.info("Daily Speaking Gemini fallback used", extra={"error": exc.message})
             except Exception as exc:
-                logger.info("Daily Speaking Gemini fallback used", extra={"error": str(exc)})
+                # Not an expected provider failure: keep the learner going, but make the bug visible.
+                logger.warning("Daily Speaking Gemini fallback used", extra={"error": str(exc)}, exc_info=True)
 
         if not ai_payload:
             ai_payload = _deterministic_turn_analysis(
@@ -959,7 +960,7 @@ Return JSON with this EXACT schema:
             db=self.db,
             module_code="daily_sprechen",
             user_id=user.id,
-            is_premium=is_prem,
+            is_premium=is_premium,
             skip_per_request_free_limit=True,
         )
 
