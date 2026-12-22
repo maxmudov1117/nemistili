@@ -326,7 +326,7 @@ async def test_bilingual_tts_pcm_to_wav_and_endpoint(client: AsyncClient, monkey
         async def __aexit__(self, *args):
             return False
 
-        async def post(self, url: str, json: dict):
+        async def post(self, url: str, json: dict, headers: dict | None = None):
             assert "gemini-2.5-flash-preview-tts" in url
             assert json["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
             return FakeResp()

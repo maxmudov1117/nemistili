@@ -98,5 +98,7 @@ class AnalyticsService:
         stmt = select(func.count(AIRequestLog.id)).where(
             AIRequestLog.pseudonym_id == pseudo,
             AIRequestLog.created_at >= today_start,
+            # Dictation is an input method, not an exercise; it counts only toward cost.
+            AIRequestLog.module_code != "stt",
         )
         return int((await self.db.execute(stmt)).scalar_one() or 0)

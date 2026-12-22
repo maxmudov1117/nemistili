@@ -6,8 +6,10 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.core.config import get_settings
+from app.core.logging import silence_http_request_logs
 
 settings = get_settings()
+silence_http_request_logs()
 
 celery_app = Celery(
     "sprachwerk_core_api",

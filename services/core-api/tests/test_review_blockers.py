@@ -1,0 +1,124 @@
+"""Regression tests for the blockers found in the 2026-12 project review."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import logging
+import uuid
+from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from httpx import AsyncClient
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.core.database import utcnow
+from app.core.errors import AppError
+from app.modules.analytics_events.models import AIRequestLog
+from app.modules.identity.models import DeviceSession, User, UserRole
+from app.modules.practice import live_ws
+from app.modules.practice.models import DailySpeakingSession, LiveAttemptResult
+from tests.conftest import create_user_and_token
+
+PROD_SECRETS = {
+    "APP_ENV": "production",
+    "JWT_SECRET_KEY": "unit-test-only-" + "x" * 40,
+    "OTP_MOCK_MODE": False,
+    "TELEGRAM_BOT_TOKEN": "unit-test-bot-token",
+    "S3_ACCESS_KEY": "unit-test-access",
+    "S3_SECRET_KEY": "unit-test-secret",
+}
+
+
+def _h(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _get_user(db: AsyncSession, user_id: str) -> User:
+    return (await db.execute(select(User).where(User.id == uuid.UUID(user_id)))).scalar_one()
+
+
+def test_secrets_are_redacted_and_httpx_request_logs_are_off():
+    from app.core.logging import JSONFormatter, configure_logging
+
+    configure_logging()
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+    tg = "123456789:" + "A" * 35
+    record = logging.LogRecord(
+        "x", logging.INFO, __file__, 1,
+        "GET https://api.telegram.org/bot%s/getUpdates?key=%s", (tg, "gemini-secret-value"), None,
+    )
+    record.url = f"https://example.test/?key=gemini-secret-value&bot=bot{tg}"
+    try:
+        raise RuntimeError(f"failed: https://api.telegram.org/bot{tg}/x")
+    except RuntimeError:
+        import sys
+
+        record.exc_info = sys.exc_info()
+    out = JSONFormatter().format(record)
+    assert tg not in out
+    assert "gemini-secret-value" not in out
+    json.loads(out)
+
+
+@pytest.mark.asyncio
+async def test_stt_keeps_key_out_of_url_and_records_cost(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(get_settings(), "GEMINI_API_KEY", "test-gemini-key")
+    _, token = await create_user_and_token(db_session)
+    seen: dict = {}
+    real_post = httpx.AsyncClient.post
+
+    async def fake_post(self, url, **kwargs):
+        if str(url).startswith("https://generativelanguage.googleapis.com/"):
+            seen.update(url=str(url), params=kwargs.get("params"), headers=kwargs.get("headers"))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [{"content": {"parts": [{"text": "Hallo"}]}}],
+                    "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 12},
+                },
+            )
+        return await real_post(self, url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    r = await client.post(
+        "/v1/practice/stt",
+        files={"audio": ("a.mp4", b"\x00" * 512, "audio/mp4")},
+        headers=_h(token),
+    )
+    assert r.status_code == 200, r.text
+    assert "test-gemini-key" not in seen["url"] and not seen["params"]
+    assert seen["headers"]["x-goog-api-key"] == "test-gemini-key"
+
+    row = (await db_session.execute(select(AIRequestLog))).scalar_one()
+    assert (row.module_code, row.input_tokens, row.output_tokens) == ("stt", 120, 12)
+
+
+@pytest.mark.asyncio
+async def test_stt_usage_does_not_consume_daily_exercise_limit(db_session: AsyncSession):
+    from app.modules.analytics_events.schemas import AIRequestLogCreate
+    from app.modules.analytics_events.service import AnalyticsService
+
+    svc, uid = AnalyticsService(db_session), uuid.uuid4()
+    for module in ("stt", "schreiben"):
+        await svc.log_ai_request(
+            uid,
+            AIRequestLogCreate(
+                trace_id="t", module_code=module, model_name="m", prompt_version="v", latency_ms=1
+            ),
+        )
+    assert await svc.get_user_today_ai_requests(uid) == 1
+
+
+def test_bilingual_tts_sends_key_in_header():
+    from app.modules.practice import tts_helper
+
+    assert "?key=" not in inspect.getsource(tts_helper.synthesize_gemini_bilingual_tts)

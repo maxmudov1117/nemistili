@@ -14,6 +14,10 @@ trace_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", d
 
 _PHONE_RE = re.compile(r"(\+?\d{3})[\d\s\-]{5,10}(\d{2})")
 _EMAIL_RE = re.compile(r"([a-zA-Z0-9_.+-]{1,2})[a-zA-Z0-9_.+-]*(@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)")
+_SECRET_RES = (
+    re.compile(r"(bot)\d{6,}:[A-Za-z0-9_-]{20,}"),
+    re.compile(r"((?:[?&]|\b)(?:key|token|access_token|id_token)=)[^&\s\"']+"),
+)
 _PII_KEYS = {"phone", "phone_number", "email", "full_name", "first_name", "last_name", "parent_phone", "parent_email"}
 
 
@@ -31,9 +35,22 @@ def set_trace_id(trace_id: str | None = None) -> str:
     return tid
 
 
+def redact_secrets(text: str) -> str:
+    """Remove bot tokens and credentials carried in URLs."""
+    for pattern in _SECRET_RES:
+        text = pattern.sub(r"\1[REDACTED]", text)
+    return text
+
+
+def silence_http_request_logs() -> None:
+    """httpx logs every request URL at INFO, and Telegram URLs contain the bot token."""
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def mask_pii_text(text: str) -> str:
-    """Mask phone numbers and email addresses in free-form strings."""
-    masked = _PHONE_RE.sub(lambda m: f"{m.group(1)}*****{m.group(2)}", text)
+    """Mask secrets, phone numbers and email addresses in free-form strings."""
+    masked = _PHONE_RE.sub(lambda m: f"{m.group(1)}*****{m.group(2)}", redact_secrets(text))
     masked = _EMAIL_RE.sub(lambda m: f"{m.group(1)}***{m.group(2)}", masked)
     return masked
 
@@ -84,11 +101,12 @@ class JSONFormatter(logging.Formatter):
         if extras:
             log_record["extra"] = mask_pii_dict(extras)
         if record.exc_info:
-            log_record["exception"] = self.formatException(record.exc_info)
+            log_record["exception"] = redact_secrets(self.formatException(record.exc_info))
         return json.dumps(log_record, default=str, ensure_ascii=False)
 
 
 def configure_logging(level: int = logging.INFO) -> None:
+    silence_http_request_logs()
     root = logging.getLogger()
     root.setLevel(level)
     if not root.handlers:

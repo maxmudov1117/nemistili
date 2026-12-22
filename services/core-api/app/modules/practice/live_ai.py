@@ -975,7 +975,7 @@ async def transcribe_audio_bytes(
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 json={
                     "contents": [
                         {
@@ -1017,20 +1017,21 @@ async def transcribe_audio_bytes(
     if db is not None and user_id is not None:
         try:
             await AnalyticsService(db).log_ai_request(
+                user_id,
                 AIRequestLogCreate(
-                    user_id=user_id,
-                    module="sprechen",
-                    endpoint="stt",
-                    model=model,
+                    trace_id=get_trace_id(),
+                    module_code="stt",
+                    model_name=model,
+                    prompt_version="stt_v1",
                     input_tokens=in_tok,
                     output_tokens=out_tok,
                     estimated_cost_tiyin=_estimate_cost_tiyin(in_tok, out_tok),
                     latency_ms=latency_ms,
                     status="success",
-                )
+                ),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to record STT usage", extra={"error": type(exc).__name__})
 
     return {
         "transcript": transcript,

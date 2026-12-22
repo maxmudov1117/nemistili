@@ -199,7 +199,7 @@ async def synthesize_gemini_bilingual_tts(
     """Synthesize natural bilingual Uzbek/Russian + German speech via Gemini 2.5 Flash TTS."""
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
+        "gemini-2.5-flash-preview-tts:generateContent"
     )
     payload = {
         "contents": [{"parts": [{"text": text}]}],
@@ -216,7 +216,7 @@ async def synthesize_gemini_bilingual_tts(
     }
     client_cls = async_client_cls or httpx.AsyncClient
     async with client_cls(timeout=25.0) as client:
-        resp = await client.post(url, json=payload)
+        resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
 
     if resp.status_code != 200:
         raise AppError(
