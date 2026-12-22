@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.security import decode_token
-from app.modules.identity.models import ADMIN_2FA_REQUIRED_ROLES, DeviceSession, User, UserRole
+from app.modules.identity.admin_password import is_admin_unlocked
+from app.modules.identity.models import (
+    ADMIN_2FA_REQUIRED_ROLES,
+    ADMIN_PASSWORD_ROLES,
+    DeviceSession,
+    User,
+    UserRole,
+)
 from app.modules.identity.service import IdentityService
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -64,17 +71,40 @@ def require_parental_consent_cleared(user: User = Depends(get_current_user)) -> 
     return user
 
 
+def _require_admin_password(auth: AuthContext) -> None:
+    if not is_admin_unlocked(auth.session):
+        raise AppError(
+            code="ADMIN_PASSWORD_REQUIRED",
+            message="Enter the admin panel password to continue.",
+            status_code=403,
+        )
+
+
+async def get_admin_role_context(auth: AuthContext = Depends(get_auth_context)) -> AuthContext:
+    """An admin who may not have entered the panel password yet."""
+    if not auth.roles & ADMIN_PASSWORD_ROLES:
+        raise AppError(
+            code="FORBIDDEN",
+            message="You do not have permission to perform this action.",
+            status_code=403,
+        )
+    return auth
+
+
 def can_read_learner_results(auth: AuthContext) -> bool:
     """Whether the caller may open other learners' results (ADR-003).
 
     Support and raters must have 2FA enabled and passed. Super admins follow the same
-    2FA rule as the admin panel. Raises 403 when the role fits but 2FA is missing.
+    2FA rule as the admin panel, and admin roles also need the panel password.
+    Raises 403 when the role fits but one of these is missing.
     """
     is_super_admin = UserRole.SUPER_ADMIN.value in auth.roles
     if not is_super_admin and not auth.roles & {UserRole.SUPPORT.value, UserRole.RATER.value}:
         return False
     enabled, verified = auth.user.two_factor_enabled, auth.session.two_factor_verified
     if (enabled and verified) or (is_super_admin and not enabled):
+        if auth.roles & ADMIN_PASSWORD_ROLES:
+            _require_admin_password(auth)
         return True
     raise AppError(
         code="TWO_FA_REQUIRED",
@@ -101,6 +131,8 @@ def require_roles(*allowed_roles: UserRole, enforce_2fa: bool = True) -> Callabl
                     message="Two-factor authentication verification is required for this role.",
                     status_code=403,
                 )
+        if auth.roles & ADMIN_PASSWORD_ROLES:
+            _require_admin_password(auth)
         return auth
 
     return _guard

@@ -22,9 +22,19 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.modules.identity.dependencies import AuthContext, get_auth_context, get_current_user, require_roles
+from app.modules.identity.admin_password import AdminPasswordService, is_admin_unlocked
+from app.modules.identity.dependencies import (
+    AuthContext,
+    get_admin_role_context,
+    get_auth_context,
+    get_current_user,
+    require_roles,
+)
 from app.modules.identity.models import User, UserRole
 from app.modules.identity.schemas import (
+    AdminPasswordSetRequest,
+    AdminPasswordStatus,
+    AdminPasswordVerifyRequest,
     AssignRolesRequest,
     DeviceSessionOut,
     Enable2FAResponse,
@@ -594,6 +604,42 @@ async def verify_two_factor(
     svc = IdentityService(db)
     await svc.verify_2fa(auth.user, auth.session, body.code)
     return {"two_factor_verified": True}
+
+
+def _admin_password_status(auth: AuthContext) -> AdminPasswordStatus:
+    return AdminPasswordStatus(
+        password_set=bool(auth.user.admin_password_hash),
+        unlocked=is_admin_unlocked(auth.session),
+        locked_until=AdminPasswordService.locked_until(auth.user),
+    )
+
+
+@router.get("/auth/admin-password", response_model=AdminPasswordStatus)
+async def get_admin_password_status(auth: AuthContext = Depends(get_admin_role_context)):
+    return _admin_password_status(auth)
+
+
+@router.post("/auth/admin-password", response_model=AdminPasswordStatus)
+async def set_admin_password(
+    body: AdminPasswordSetRequest,
+    auth: AuthContext = Depends(get_admin_role_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the panel password on the first visit, or change it with the current one."""
+    await AdminPasswordService(db).set_password(
+        auth.user, auth.session, body.new_password, body.current_password
+    )
+    return _admin_password_status(auth)
+
+
+@router.post("/auth/admin-password/verify", response_model=AdminPasswordStatus)
+async def verify_admin_password(
+    body: AdminPasswordVerifyRequest,
+    auth: AuthContext = Depends(get_admin_role_context),
+    db: AsyncSession = Depends(get_db),
+):
+    await AdminPasswordService(db).verify(auth.user, auth.session, body.password)
+    return _admin_password_status(auth)
 
 
 @router.post("/auth/parental-consent/request", response_model=ParentalConsentResponse, status_code=201)

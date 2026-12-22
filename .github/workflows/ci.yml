@@ -76,7 +76,7 @@ jobs:
         env:
           DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
           TEST_POSTGRES_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
-        run: pytest -q tests/test_billing_fairness.py -k postgres
+        run: pytest -q tests/test_billing_fairness.py tests/test_admin_password.py -k postgres
 
   ai-gateway:
     name: AI Gateway

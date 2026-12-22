@@ -30,6 +30,14 @@ ADMIN_2FA_REQUIRED_ROLES = {
     UserRole.CONTENT_REVIEWER.value,
 }
 
+# Roles that can open the admin panel; their admin requests need the panel password (ADR-004)
+ADMIN_PASSWORD_ROLES = {
+    UserRole.SUPPORT.value,
+    UserRole.SUPER_ADMIN.value,
+    UserRole.CONTENT_EDITOR.value,
+    UserRole.CONTENT_REVIEWER.value,
+}
+
 
 class User(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     __tablename__ = "identity_users"
@@ -54,6 +62,11 @@ class User(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     # Admin/Support 2FA enforcement (TZ 9.1)
     two_factor_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     two_factor_secret_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    # Admin panel password (ADR-004)
+    admin_password_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    admin_password_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    admin_password_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Parental consent status for minors (<16)
     requires_parental_consent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -86,6 +99,7 @@ class DeviceSession(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     two_factor_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    admin_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="sessions")
 
