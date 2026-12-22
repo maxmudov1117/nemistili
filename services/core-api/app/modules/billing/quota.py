@@ -95,6 +95,10 @@ async def _resolve_user_plan_limits(
         if isinstance(raw_pe, str) and raw_pe:
             period_end = _as_utc(datetime.fromisoformat(raw_pe))
 
+        if plan_tier not in {"premium", "b2b"}:
+            # A free subscription can be re-created at will, so its start date must not reset usage.
+            period_start = None
+
         if plan_tier in {"premium", "b2b"} and period_start is None:
             sub_stmt = (
                 select(Subscription.current_period_start)

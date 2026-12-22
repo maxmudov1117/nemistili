@@ -32,11 +32,12 @@ async def ingest_event(
 @router.post("/ai-requests", response_model=AIRequestLogOut, status_code=201)
 async def record_ai_request(
     body: AIRequestLogCreate,
-    user: User = Depends(get_current_user),
+    # These rows drive the global AI budget, so learners must not be able to write them.
+    auth: AuthContext = Depends(require_roles(UserRole.SUPER_ADMIN)),
     db: AsyncSession = Depends(get_db),
 ):
     svc = AnalyticsService(db)
-    return AIRequestLogOut.model_validate(await svc.log_ai_request(user.id, body))
+    return AIRequestLogOut.model_validate(await svc.log_ai_request(auth.user.id, body))
 
 
 @router.get("/ai-requests/summary")

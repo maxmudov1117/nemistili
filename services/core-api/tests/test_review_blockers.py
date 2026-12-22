@@ -239,6 +239,50 @@ async def test_stt_usage_does_not_consume_daily_exercise_limit(db_session: Async
     assert await svc.get_user_today_ai_requests(uid) == 1
 
 
+@pytest.mark.asyncio
+async def test_freemium_subscription_does_not_reset_quota(client: AsyncClient, db_session: AsyncSession):
+    uid, token = await create_user_and_token(db_session)
+    past = utcnow() - timedelta(hours=1)
+    db_session.add(
+        DailySpeakingSession(
+            user_id=uuid.UUID(uid), persona_id="max-barista", mission_id="m1",
+            status="completed", duration_sec=100_000, started_at=past,
+        )
+    )
+    db_session.add(
+        LiveAttemptResult(
+            user_id=uuid.UUID(uid), result_id="w0", module="schreiben",
+            target_level="B1", locale="uz", result_json={}, created_at=past,
+        )
+    )
+    await db_session.commit()
+
+    before = (await client.get("/v1/billing/quota", headers=_h(token))).json()
+    assert before["speaking_total_remaining_min"] == 0 and before["writing_used"] == 1
+    r = await client.post(
+        "/v1/billing/subscriptions", headers=_h(token), json={"plan_code": "freemium", "provider": "payme"}
+    )
+    assert r.status_code == 201
+    after = (await client.get("/v1/billing/quota", headers=_h(token))).json()
+    assert after["speaking_total_remaining_min"] == 0
+    assert after["writing_used"] == 1
+
+
+@pytest.mark.asyncio
+async def test_learner_cannot_forge_ai_cost(client: AsyncClient, db_session: AsyncSession):
+    body = {
+        "trace_id": "x", "module_code": "x", "model_name": "x", "prompt_version": "x",
+        "latency_ms": 1, "estimated_cost_tiyin": 2_000_000_000,
+    }
+    _, learner = await create_user_and_token(db_session)
+    denied = await client.post("/v1/analytics/ai-requests", headers=_h(learner), json=body)
+    assert denied.status_code == 403
+    assert (await db_session.execute(select(func.count(AIRequestLog.id)))).scalar_one() == 0
+
+    _, admin = await create_user_and_token(db_session, phone="+998901110099", roles=[UserRole.SUPER_ADMIN])
+    assert (await client.post("/v1/analytics/ai-requests", headers=_h(admin), json=body)).status_code == 201
+
+
 def test_bilingual_tts_sends_key_in_header():
     from app.modules.practice import tts_helper
 
