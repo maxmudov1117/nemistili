@@ -64,6 +64,25 @@ def require_parental_consent_cleared(user: User = Depends(get_current_user)) -> 
     return user
 
 
+def can_read_learner_results(auth: AuthContext) -> bool:
+    """Whether the caller may open other learners' results (ADR-003).
+
+    Support and raters must have 2FA enabled and passed. Super admins follow the same
+    2FA rule as the admin panel. Raises 403 when the role fits but 2FA is missing.
+    """
+    is_super_admin = UserRole.SUPER_ADMIN.value in auth.roles
+    if not is_super_admin and not auth.roles & {UserRole.SUPPORT.value, UserRole.RATER.value}:
+        return False
+    enabled, verified = auth.user.two_factor_enabled, auth.session.two_factor_verified
+    if (enabled and verified) or (is_super_admin and not enabled):
+        return True
+    raise AppError(
+        code="TWO_FA_REQUIRED",
+        message="Two-factor authentication verification is required to view learner results.",
+        status_code=403,
+    )
+
+
 def require_roles(*allowed_roles: UserRole, enforce_2fa: bool = True) -> Callable:
     """RBAC guard supporting all 9 platform roles and 2FA enforcement for admin/support."""
     allowed_values = {r.value for r in allowed_roles}

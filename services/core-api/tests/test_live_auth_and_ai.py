@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -11,12 +12,13 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.modules.billing.service import BillingService
 from app.modules.identity.telegram_poller import (
     TELEGRAM_CONFIRMATION_MESSAGE,
     clear_telegram_login_sessions,
     process_telegram_update,
 )
-from app.modules.practice.live_ai import clear_live_attempt_cache
+from tests.conftest import create_user_and_token
 
 
 class _MockResponse:
@@ -190,10 +192,16 @@ async def test_telegram_deeplink_init_poll_and_confirm(
 @pytest.mark.asyncio
 async def test_live_gemini_schreiben_sprechen_and_attempts_get(
     client: AsyncClient,
+    db_session: AsyncSession,
     monkeypatch,
 ):
-    clear_live_attempt_cache()
     monkeypatch.setattr(get_settings(), "GEMINI_API_KEY", "test-gemini-key")
+    user_id, token = await create_user_and_token(db_session, phone="+998907771122", full_name="Live AI Tester")
+    # Paid plan: this flow makes more AI requests than the free daily limit allows.
+    billing = BillingService(db_session)
+    await billing.assign_plan_to_user(uuid.UUID(user_id), (await billing.get_plan_by_code("standart")).id)
+    await db_session.commit()
+    auth_headers = {"Authorization": f"Bearer {token}"}
 
     schreiben_ai_json = {
         "estimatedBand": "B1.2",
@@ -274,9 +282,10 @@ async def test_live_gemini_schreiben_sprechen_and_attempts_get(
 
     monkeypatch.setattr(httpx.AsyncClient, "post", _fake_gemini_post)
 
-    # 1. Schreiben evaluate (guest trial, no auth, no Idempotency-Key)
+    # 1. Schreiben evaluate (authenticated learner)
     sch_resp = await client.post(
         "/v1/practice/schreiben/evaluate",
+        headers=auth_headers,
         json={
             "prompt_id": "b1-email-1",
             "prompt_text": "Schreiben Sie eine E-Mail an einen Freund.",
@@ -293,20 +302,20 @@ async def test_live_gemini_schreiben_sprechen_and_attempts_get(
     assert len(sch_data["evidence"]) == 1
     result_id = sch_data["result_id"]
 
-    # Retrieve via GET /v1/attempts/{id} (including DB fallback after clearing cache!)
-    clear_live_attempt_cache()
-    fetched = await client.get(f"/v1/attempts/{result_id}")
+    # Retrieve via GET /v1/attempts/{id}
+    fetched = await client.get(f"/v1/attempts/{result_id}", headers=auth_headers)
     assert fetched.status_code == 200
     assert fetched.json()["id"] == result_id
     assert fetched.json()["scoreTotal"] == 78
 
     # Missing attempt -> 404
-    missing = await client.get("/v1/attempts/non-existent-attempt-id")
+    missing = await client.get("/v1/attempts/non-existent-attempt-id", headers=auth_headers)
     assert missing.status_code == 404
 
     # 2. Sprechen reply (practice mode -> hint present; exam mode -> hint None)
     rep_practice = await client.post(
         "/v1/practice/sprechen/reply",
+        headers=auth_headers,
         json={
             "level": "B1",
             "mode": "practice",
@@ -323,6 +332,7 @@ async def test_live_gemini_schreiben_sprechen_and_attempts_get(
 
     rep_exam = await client.post(
         "/v1/practice/sprechen/reply",
+        headers=auth_headers,
         json={
             "level": "B1",
             "mode": "exam",
@@ -338,6 +348,7 @@ async def test_live_gemini_schreiben_sprechen_and_attempts_get(
     # 3. Sprechen evaluate
     sp_eval = await client.post(
         "/v1/practice/sprechen/evaluate",
+        headers=auth_headers,
         json={
             "level": "B1",
             "transcript": [
@@ -353,6 +364,6 @@ async def test_live_gemini_schreiben_sprechen_and_attempts_get(
     assert len(sp_data["criteria"]) == 6
     assert sp_data["evidence"][0]["tStart"] == 12
 
-    fetched_sp = await client.get(f"/v1/attempts/{sp_data['result_id']}")
+    fetched_sp = await client.get(f"/v1/attempts/{sp_data['result_id']}", headers=auth_headers)
     assert fetched_sp.status_code == 200
     assert fetched_sp.json()["scoreTotal"] == 72

@@ -16,7 +16,7 @@ from app.core.storage import LOCAL_FALLBACK_ROOT, StorageService
 from app.modules.identity.models import UserRole
 from app.modules.identity.service import IdentityService
 from app.modules.identity.telegram_poller import process_telegram_update
-from app.modules.practice.live_ai import clear_live_attempt_cache, strip_prompt_pii
+from app.modules.practice.live_ai import strip_prompt_pii
 from tests.conftest import create_user_and_token
 
 
@@ -468,7 +468,6 @@ async def test_learner_dashboard_and_ai_logging_kill_switch_and_pii_strip(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    clear_live_attempt_cache()
     learner_id, learner_token = await create_user_and_token(
         db_session, phone="+998901234030", full_name="Jasur Dashboard"
     )

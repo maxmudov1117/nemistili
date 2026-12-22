@@ -15,7 +15,13 @@ from app.core.errors import AppError
 from app.core.security import decode_token
 from app.modules.assessment.service import AssessmentService
 from app.modules.billing.service import BillingService
-from app.modules.identity.dependencies import get_current_user, require_parental_consent_cleared
+from app.modules.identity.dependencies import (
+    AuthContext,
+    can_read_learner_results,
+    get_auth_context,
+    get_current_user,
+    require_parental_consent_cleared,
+)
 from app.modules.identity.models import User
 from app.modules.identity.schemas import VoiceTokenResponse
 from app.modules.learning_plan.service import LearningPlanService
@@ -707,9 +713,12 @@ async def speech_to_text(
 @attempts_router.get("/attempts/{attempt_id}")
 async def get_live_attempt_by_id(
     attempt_id: str,
+    auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await get_live_attempt_result(db, attempt_id)
+    result = await get_live_attempt_result(db, attempt_id, owner_id=auth.user.id)
+    if result is None and can_read_learner_results(auth):
+        result = await get_live_attempt_result(db, attempt_id, owner_id=None)
     if result is None:
         raise AppError(
             code="ATTEMPT_NOT_FOUND",

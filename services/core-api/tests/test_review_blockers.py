@@ -283,7 +283,76 @@ async def test_learner_cannot_forge_ai_cost(client: AsyncClient, db_session: Asy
     assert (await client.post("/v1/analytics/ai-requests", headers=_h(admin), json=body)).status_code == 201
 
 
+@pytest.mark.asyncio
+async def test_live_result_is_visible_only_to_owner(client: AsyncClient, db_session: AsyncSession):
+    uid, owner = await create_user_and_token(db_session)
+    _, other = await create_user_and_token(db_session, phone="+998901110001")
+    _, admin = await create_user_and_token(db_session, phone="+998901110002", roles=[UserRole.SUPER_ADMIN])
+    for rid, user_id in (("r-owned", uuid.UUID(uid)), ("r-legacy", None)):
+        db_session.add(
+            LiveAttemptResult(
+                user_id=user_id, result_id=rid, module="schreiben",
+                target_level="B1", locale="uz", result_json={"id": rid},
+            )
+        )
+    await db_session.commit()
+
+    assert (await client.get("/v1/attempts/r-owned")).status_code == 401
+    assert (await client.get("/v1/attempts/r-owned", headers=_h(owner))).status_code == 200
+    # Same answer as a missing id (also for legacy rows), so ids cannot be probed.
+    assert (await client.get("/v1/attempts/r-owned", headers=_h(other))).status_code == 404
+    assert (await client.get("/v1/attempts/r-legacy", headers=_h(owner))).status_code == 404
+    assert (await client.get("/v1/attempts/r-legacy", headers=_h(admin))).status_code == 200
+
+
 def test_bilingual_tts_sends_key_in_header():
     from app.modules.practice import tts_helper
 
     assert "?key=" not in inspect.getsource(tts_helper.synthesize_gemini_bilingual_tts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.SUPPORT, UserRole.RATER])
+async def test_staff_read_learner_results_only_with_verified_2fa(
+    client: AsyncClient, db_session: AsyncSession, role: UserRole
+):
+    learner_id, _ = await create_user_and_token(db_session)
+    staff_id, staff = await create_user_and_token(db_session, phone="+998901110003", roles=[role])
+    for rid, owner in (("r-learner", learner_id), ("r-own", staff_id)):
+        db_session.add(
+            LiveAttemptResult(
+                user_id=uuid.UUID(owner), result_id=rid, module="schreiben",
+                target_level="B1", locale="uz", result_json={"id": rid},
+            )
+        )
+    await db_session.commit()
+
+    # Without 2FA: own result only, and no hint whether another id exists.
+    assert (await client.get("/v1/attempts/r-own", headers=_h(staff))).status_code == 200
+    for rid in ("r-learner", "missing"):
+        denied = await client.get(f"/v1/attempts/{rid}", headers=_h(staff))
+        assert (denied.status_code, denied.json()["code"]) == (403, "TWO_FA_REQUIRED")
+
+    assert (await client.post("/v1/auth/2fa/enable", headers=_h(staff))).status_code == 200
+    assert (await client.get("/v1/attempts/r-learner", headers=_h(staff))).status_code == 200
+    assert (await client.get("/v1/attempts/missing", headers=_h(staff))).status_code == 404
+
+    # A login that has not passed 2FA loses access again.
+    for session in (await db_session.execute(select(DeviceSession))).scalars():
+        session.two_factor_verified = False
+    await db_session.commit()
+    assert (await client.get("/v1/attempts/r-learner", headers=_h(staff))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_other_staff_roles_cannot_read_learner_results(client: AsyncClient, db_session: AsyncSession):
+    learner_id, _ = await create_user_and_token(db_session)
+    _, teacher = await create_user_and_token(db_session, phone="+998901110004", roles=[UserRole.TEACHER])
+    db_session.add(
+        LiveAttemptResult(
+            user_id=uuid.UUID(learner_id), result_id="r-learner", module="schreiben",
+            target_level="B1", locale="uz", result_json={},
+        )
+    )
+    await db_session.commit()
+    assert (await client.get("/v1/attempts/r-learner", headers=_h(teacher))).status_code == 404

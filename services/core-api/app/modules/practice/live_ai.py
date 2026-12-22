@@ -24,9 +24,6 @@ from app.modules.practice.models import LiveAttemptResult
 
 logger = get_logger("sprachwerk.practice.live_ai")
 
-# Fast in-memory cache backed by `practice_live_results` DB table
-_live_results_cache: dict[str, dict[str, Any]] = {}
-
 LOCALE_LANGUAGE_MAP = {
     "uz": "Uzbek (O'zbek tili, Latin script)",
     "ru": "Russian (Русский язык)",
@@ -404,7 +401,6 @@ async def save_live_attempt_result(
     payload: dict[str, Any],
     user_id: uuid.UUID | None = None,
 ) -> None:
-    _live_results_cache[result_id] = payload
     record = LiveAttemptResult(
         user_id=user_id if (user_id and user_id != _GUEST_ANON_UUID) else None,
         result_id=result_id,
@@ -417,25 +413,24 @@ async def save_live_attempt_result(
     await db.flush()
 
 
-async def get_live_attempt_result(db: AsyncSession, attempt_id: str) -> dict[str, Any] | None:
-    cached = _live_results_cache.get(attempt_id)
-    if cached is not None:
-        return cached
-
+async def get_live_attempt_result(
+    db: AsyncSession,
+    attempt_id: str,
+    *,
+    owner_id: uuid.UUID | None,
+) -> dict[str, Any] | None:
+    """Return a stored result; `owner_id=None` skips the ownership filter (authorized staff only)."""
     stmt = select(LiveAttemptResult).where(
         LiveAttemptResult.result_id == attempt_id,
         LiveAttemptResult.deleted_at.is_(None),
     )
+    if owner_id is not None:
+        stmt = stmt.where(LiveAttemptResult.user_id == owner_id)
     row = (await db.execute(stmt)).scalar_one_or_none()
     if row is None:
         return None
 
-    _live_results_cache[attempt_id] = row.result_json
     return row.result_json
-
-
-def clear_live_attempt_cache() -> None:
-    _live_results_cache.clear()
 
 
 async def evaluate_schreiben_live(
