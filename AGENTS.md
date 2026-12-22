@@ -270,6 +270,7 @@ Product Owner qarorini kutayotgan savollar:
 | `docs/adr/` | arxitektura qarorlari |
 | `docs/agents/<rol>.md` | har rolning batafsil prompti (shablon: ROL · EGALIK · O'QIYSAN · VAZIFA · DoD · TAQIQ · HISOBOT) |
 | `docs/runbooks/` | operatsion yo'riqnomalar (deploy, backup tiklash, incident) |
+| `marketing/video/STANDARD.md` | SMM video ishlab chiqarish standarti (Reels/Shorts/TikTok) |
 
 ---
 
