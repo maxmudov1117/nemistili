@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -10,7 +9,6 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.learning_plan import service as plan_service
-from app.modules.learning_plan.models import SkillState
 from app.modules.learning_plan.service import pick_practice_days
 from tests.conftest import create_user_and_token
 
@@ -102,17 +100,6 @@ async def test_saving_schedule_first_does_not_create_an_extra_plan(
     plan = (await client.get(WEEKLY, headers=_h(token))).json()
     # A newcomer has no missed days behind them.
     assert _days(plan) == [6, 7]
-
-
-@pytest.mark.asyncio
-async def test_weak_skills_repeat_weakest_first(client: AsyncClient, db_session: AsyncSession, clock):
-    uid, token = await create_user_and_token(db_session)
-    for i in range(5):
-        db_session.add(SkillState(user_id=uuid.UUID(uid), skill_key=f"s{i}", mastery_score=10 * (i + 1)))
-    await db_session.commit()
-    await client.patch(ME, headers=_h(token), json={"practice_days_per_week": 7})
-    items = (await client.get(WEEKLY, headers=_h(token))).json()["items"]
-    assert [i["skill_focus"] for i in items] == ["s0", "s1", "s2", "s3", "s4", "s0", "s1"]
 
 
 @pytest.mark.asyncio

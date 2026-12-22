@@ -365,6 +365,7 @@ async def create_daily_speaking_session(
         persona_id=body.persona_id,
         mission_id=body.mission_id,
         dialogue_mode=body.dialogue_mode,
+        focus_topic=body.focus_topic,
         learner_level=body.learner_level,
         voice_gender=body.voice_gender,
         force_new=body.force_new,

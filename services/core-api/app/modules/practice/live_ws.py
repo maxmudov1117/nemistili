@@ -28,6 +28,7 @@ from app.modules.billing.quota import (
 )
 from app.modules.identity.models import User
 from app.modules.identity.service import IdentityService
+from app.modules.learning_plan.topics import topic_coaching, with_topic
 from app.modules.practice.daily_personas import (
     DAILY_PERSONAS,
     compute_target_reply_level,
@@ -91,6 +92,7 @@ def build_bilingual_live_instruction(
     target_reply_level: str,
     learner_name: str,
     locale: str = "uz",
+    focus_topic: str | None = None,
 ) -> str:
     """Build a natural bilingual system prompt matching warm Uzbek+German live coaching."""
     low = (locale or "uz").lower()
@@ -107,6 +109,8 @@ def build_bilingual_live_instruction(
         "exam_prep": f"Playfully prepare the learner for Goethe / telc {learner_level} speaking tasks (opinions, planning together, pros & cons).",
     }
     mode_block = mode_rules.get(dialogue_mode, mode_rules["free_chat"])
+    if focus_topic:
+        mode_block = f"{topic_coaching(focus_topic)}Open the call with this question: {scenario_de}"
 
     lvl = (learner_level or "B1").upper().strip()
     if low.startswith("ru"):
@@ -249,7 +253,7 @@ async def handle_daily_live_websocket(
     await websocket.accept()
 
     persona = get_persona(session.persona_id) or DAILY_PERSONAS[0]
-    mission = get_mission(persona, session.mission_id)
+    mission = with_topic(get_mission(persona, session.mission_id), session.focus_topic)
     dialogue_mode = getattr(session, "dialogue_mode", "mission") or "mission"
     learner_level = getattr(session, "learner_level", "B1") or "B1"
     target_reply_level = compute_target_reply_level(learner_level)
@@ -264,6 +268,7 @@ async def handle_daily_live_websocket(
         target_reply_level=target_reply_level,
         learner_name=user.full_name or "",
         locale=locale,
+        focus_topic=session.focus_topic,
     )
 
     try:

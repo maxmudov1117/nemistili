@@ -4,7 +4,9 @@ import React from 'react';
 import Link from 'next/link';
 import type { LearningPlanItem } from '@/lib/api';
 import { useTelegram } from '@/lib/telegram/context';
-import { moduleToHref } from '@/lib/weekPlan';
+import { useI18n } from '@/lib/i18n/context';
+import { topicName } from '@/lib/i18n/topicCopy';
+import { planItemHref } from '@/lib/weekPlan';
 
 interface TmaTaskRowProps {
   item: LearningPlanItem;
@@ -19,6 +21,8 @@ interface TmaTaskRowProps {
 /** One planned exercise: mark as done on the left, open it on the right. */
 export function TmaTaskRow({ item, meta, action, toggleLabel, subtle, busy, onToggle }: TmaTaskRowProps) {
   const { haptic } = useTelegram();
+  const { locale } = useI18n();
+  const name = topicName(item.topic_code, locale, item.skill_focus);
   return (
     <div className="tma-ios-task-row">
       <button
@@ -26,7 +30,7 @@ export function TmaTaskRow({ item, meta, action, toggleLabel, subtle, busy, onTo
         className={`tma-task-check${item.completed ? ' is-done' : ''}`}
         disabled={busy}
         aria-pressed={item.completed}
-        aria-label={`${toggleLabel}: ${item.skill_focus}`}
+        aria-label={`${toggleLabel}: ${name}`}
         onClick={() => {
           haptic.notify(item.completed ? 'warning' : 'success');
           onToggle(item.id);
@@ -39,11 +43,11 @@ export function TmaTaskRow({ item, meta, action, toggleLabel, subtle, busy, onTo
         )}
       </button>
       <div className="tma-ios-task-body">
-        <strong className={item.completed ? 'is-done' : ''}>{item.skill_focus}</strong>
+        <strong className={item.completed ? 'is-done' : ''}>{name}</strong>
         <span>{meta}</span>
       </div>
       <Link
-        href={moduleToHref(item.recommended_module)}
+        href={planItemHref(item)}
         className={`tma-ios-pill-cta${subtle ? ' is-subtle' : ''}`}
         onClick={() => haptic.impact('light')}
       >

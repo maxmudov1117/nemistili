@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n/context';
 import { useTelegram } from '@/lib/telegram/context';
-import { CefrScaleBar } from '@/components/CefrScaleBar';
+import { topicName } from '@/lib/i18n/topicCopy';
+import { planItemHref } from '@/lib/weekPlan';
 import { TmaCalendarPlan } from '@/components/TmaCalendarPlan';
 import {
   fetchCurrentWeeklyPlan,
@@ -27,15 +28,6 @@ const DAY_LABELS: Record<number, string> = {
   7: 'YAKSHANBA',
 };
 
-function moduleToHref(mod: string): string {
-  const m = (mod || '').toLowerCase();
-  if (m.includes('sprechen')) return '/sprechen';
-  if (m.includes('schreiben')) return '/schreiben';
-  if (m.includes('lesen') || m.includes('hoeren') || m.includes('hören')) return '/practice';
-  if (m.includes('placement')) return '/placement';
-  return '/mock';
-}
-
 function moduleDisplayLabel(mod: string): string {
   const m = (mod || '').toLowerCase();
   if (m === 'sprechen') return 'Sprechen';
@@ -53,7 +45,7 @@ function scoreToBand(score: number): string {
 }
 
 export default function PlanPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { isMiniApp } = useTelegram();
   const [plan, setPlan] = useState<LearningPlanData | null>(null);
   const [progress, setProgress] = useState<LearningProgressData | null>(null);
@@ -265,18 +257,13 @@ export default function PlanPage() {
             </div>
           </div>
         ) : (
-          <div className="grid-12" style={{ gap: '1rem' }}>
-            {weakSkills.slice(0, 6).map((s, idx) => (
-              <div key={s.id} className="col-4">
-                <CefrScaleBar
-                  label={s.skill_key}
-                  band={scoreToBand(s.mastery_score)}
-                  score={Math.round(s.mastery_score)}
-                  highlight={idx === 0}
-                />
-              </div>
+          <ul className="row-wrap" style={{ gap: '0.5rem', listStyle: 'none', margin: 0, padding: 0 }}>
+            {weakSkills.slice(0, 6).map((s) => (
+              <li key={s.id} className="tag">
+                {topicName(s.topic_code, locale, s.skill_key)}
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
 
@@ -334,7 +321,7 @@ export default function PlanPage() {
                             textDecoration: item.completed ? 'line-through' : 'none',
                           }}
                         >
-                          {item.skill_focus}
+                          {topicName(item.topic_code, locale, item.skill_focus)}
                         </span>
                         <span className="xs muted">{item.description_uz}</span>
                       </div>
@@ -343,7 +330,7 @@ export default function PlanPage() {
                       {moduleDisplayLabel(item.recommended_module)} · {item.estimated_minutes} min
                     </td>
                     <td data-label="Amal" className="td-stack">
-                      <Link href={moduleToHref(item.recommended_module)} className="btn btn-outline btn-sm">
+                      <Link href={planItemHref(item)} className="btn btn-outline btn-sm">
                         Boshlash →
                       </Link>
                     </td>

@@ -9,6 +9,7 @@ from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, String, Text, 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, GUID, TimestampSoftDeleteMixin, UUIDPrimaryKeyMixin
+from app.modules.learning_plan.topics import classify_topic
 
 
 class SkillState(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
@@ -20,6 +21,11 @@ class SkillState(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     mastery_score: Mapped[float] = mapped_column(Float, default=50.0, nullable=False)  # 0..100
     practice_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_weak: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    @property
+    def topic_code(self) -> str | None:
+        """Older rows hold free-form names, so the topic is derived from the name."""
+        return classify_topic(self.skill_key)
 
 
 class LearningPlan(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
@@ -44,6 +50,8 @@ class PlanItem(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     day_of_week: Mapped[int] = mapped_column(Integer, nullable=False)  # 1..7
     skill_focus: Mapped[str] = mapped_column(String(128), nullable=False)
     recommended_module: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Topic of a planned exercise (ADR-006); empty for exercises added by hand
+    topic_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     title_uz: Mapped[str] = mapped_column(String(255), nullable=False)
     description_uz: Mapped[str] = mapped_column(Text, default="", nullable=False)
     estimated_minutes: Mapped[int] = mapped_column(Integer, default=20, nullable=False)

@@ -238,6 +238,9 @@ class DailySessionCreateRequest(BaseModel):
     persona_id: str = Field(..., min_length=2, max_length=64)
     mission_id: str | None = Field(default=None, max_length=64)
     dialogue_mode: str = Field(default="mission", max_length=32)
+    focus_topic: str | None = Field(
+        default=None, max_length=32, description="Practice topic code; makes it a grammar_topic conversation."
+    )
     learner_level: str = Field(default="B1", max_length=8)
     voice_gender: str = Field(default="male", max_length=16)
     force_new: bool = False
@@ -300,6 +303,7 @@ class DailySessionStateOut(BaseModel):
     persona: PersonaOut
     mission: PersonaMissionOut
     dialogue_mode: str = "mission"
+    focus_topic: str | None = None
     learner_level: str = "B1"
     target_reply_level: str = "B2"
     voice_gender: str = "male"

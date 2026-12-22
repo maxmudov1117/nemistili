@@ -137,6 +137,8 @@ class DailySpeakingSession(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     persona_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     mission_id: Mapped[str] = mapped_column(String(64), nullable=False)
     dialogue_mode: Mapped[str] = mapped_column(String(32), default="mission", nullable=False)
+    # Practice topic of a "grammar_topic" conversation (ADR-006)
+    focus_topic: Mapped[str | None] = mapped_column(String(32), nullable=True)
     learner_level: Mapped[str] = mapped_column(String(8), default="B1", nullable=False)
     voice_gender: Mapped[str] = mapped_column(String(16), default="male", nullable=False)
     cefr_level: Mapped[str] = mapped_column(String(16), default="B1", nullable=False)
