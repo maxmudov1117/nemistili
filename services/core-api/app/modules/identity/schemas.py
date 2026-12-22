@@ -21,6 +21,8 @@ class UserPublic(BaseModel):
     preferred_locale: str
     target_cefr_level: str
     target_exam_date: date | None = None
+    practice_days_per_week: int | None = None
+    daily_practice_minutes: int | None = None
     roles: list[str]
     two_factor_enabled: bool
     requires_parental_consent: bool
@@ -129,6 +131,8 @@ class ProfileUpdateRequest(BaseModel):
     preferred_locale: str | None = None
     target_cefr_level: str | None = None
     target_exam_date: date | None = None
+    practice_days_per_week: int | None = Field(default=None, ge=1, le=7)
+    daily_practice_minutes: int | None = Field(default=None, ge=5, le=60)
 
 
 class AssignRolesRequest(BaseModel):

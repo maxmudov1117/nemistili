@@ -38,6 +38,8 @@ export interface AuthUser {
   preferred_locale?: string | null;
   target_cefr_level?: string | null;
   target_exam_date?: string | null;
+  practice_days_per_week?: number | null;
+  daily_practice_minutes?: number | null;
   plan_code?: string | null;
   plan_name?: string | null;
 }
@@ -944,6 +946,8 @@ export interface ProfileUpdatePayload {
   target_cefr_level?: string;
   target_exam_date?: string | null;
   preferred_locale?: string;
+  practice_days_per_week?: number;
+  daily_practice_minutes?: number;
 }
 
 export interface DeviceSession {

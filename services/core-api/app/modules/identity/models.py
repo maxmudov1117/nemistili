@@ -53,6 +53,9 @@ class User(UUIDPrimaryKeyMixin, TimestampSoftDeleteMixin, Base):
     preferred_locale: Mapped[str] = mapped_column(String(16), default="uz", nullable=False)
     target_cefr_level: Mapped[str] = mapped_column(String(8), default="B1", nullable=False)
     target_exam_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Practice schedule (ADR-005); empty until the learner chooses
+    practice_days_per_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    daily_practice_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     roles: Mapped[list[str]] = mapped_column(JSON, default=lambda: [UserRole.LEARNER.value], nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

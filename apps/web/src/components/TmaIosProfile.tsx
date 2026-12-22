@@ -8,6 +8,7 @@ import { useI18n } from '@/lib/i18n/context';
 import { useTheme } from '@/lib/theme/context';
 import { useTelegram } from '@/lib/telegram/context';
 import type { Locale } from '@/lib/i18n/types';
+import { PRACTICE_DAYS, PRACTICE_MINUTES } from '@/lib/practiceSchedule';
 import type { UserQuotaSummary } from '@/lib/api';
 
 interface ProfileCopy {
@@ -24,6 +25,8 @@ interface ProfileCopy {
   noExpiry: string;
   learningGroup: string;
   goalLabel: string;
+  daysLabel: string;
+  minutesLabel: string;
   vocabLabel: string;
   telegramLabel: string;
   linked: string;
@@ -56,6 +59,8 @@ const COPY: Record<Locale, ProfileCopy> = {
     noExpiry: 'Cheklanmagan',
     learningGroup: 'O‘QUV MA’LUMOTLARI',
     goalLabel: 'Maqsad',
+    daysLabel: 'Haftada, kun',
+    minutesLabel: 'Kuniga, daqiqa',
     vocabLabel: 'Lug‘at va xatolarim',
     telegramLabel: 'Telegram',
     linked: 'Ulangan',
@@ -86,6 +91,8 @@ const COPY: Record<Locale, ProfileCopy> = {
     noExpiry: 'Бессрочно',
     learningGroup: 'ОБУЧЕНИЕ',
     goalLabel: 'Цель',
+    daysLabel: 'Дней в неделю',
+    minutesLabel: 'Минут в день',
     vocabLabel: 'Словарь и ошибки',
     telegramLabel: 'Telegram',
     linked: 'Подключён',
@@ -116,6 +123,8 @@ const COPY: Record<Locale, ProfileCopy> = {
     noExpiry: 'Unbegrenzt',
     learningGroup: 'LERNEN',
     goalLabel: 'Ziel',
+    daysLabel: 'Tage pro Woche',
+    minutesLabel: 'Minuten pro Tag',
     vocabLabel: 'Vokabeln & Fehler',
     telegramLabel: 'Telegram',
     linked: 'Verbunden',
@@ -150,6 +159,10 @@ interface TmaIosProfileProps {
   quota: UserQuotaSummary | null;
   quotaLoading: boolean;
   targetLevel: 'A1' | 'A2' | 'B1' | 'B2';
+  onChangeSchedule: (change: {
+    practice_days_per_week?: number;
+    daily_practice_minutes?: number;
+  }) => Promise<void>;
   onChangeTargetLevel: (level: 'A1' | 'A2' | 'B1' | 'B2') => Promise<void>;
   onDeleteAudio: () => Promise<void>;
   audioDeleting: boolean;
@@ -167,6 +180,7 @@ export function TmaIosProfile({
   quotaLoading,
   targetLevel,
   onChangeTargetLevel,
+  onChangeSchedule,
   onDeleteAudio,
   audioDeleting,
   onLinkMiniApp,
@@ -327,6 +341,62 @@ export function TmaIosProfile({
                   }}
                 >
                   {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="tma-ios-row">
+            <span className="tma-ios-row-left">
+              <span className="tma-ios-icon-box" style={{ background: '#34C759' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4.5" width="18" height="16.5" rx="3" />
+                  <line x1="3" y1="9.5" x2="21" y2="9.5" />
+                </svg>
+              </span>
+              <span className="tma-ios-row-label">{c.daysLabel}</span>
+            </span>
+            <div className="tma-ios-segment" role="group" aria-label={c.daysLabel}>
+              {PRACTICE_DAYS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={user?.practice_days_per_week === value ? 'is-active' : ''}
+                  aria-pressed={user?.practice_days_per_week === value}
+                  onClick={() => {
+                    haptic.select();
+                    void onChangeSchedule({ practice_days_per_week: value });
+                  }}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="tma-ios-row">
+            <span className="tma-ios-row-left">
+              <span className="tma-ios-icon-box" style={{ background: '#5856D6' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+              </span>
+              <span className="tma-ios-row-label">{c.minutesLabel}</span>
+            </span>
+            <div className="tma-ios-segment" role="group" aria-label={c.minutesLabel}>
+              {PRACTICE_MINUTES.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={user?.daily_practice_minutes === value ? 'is-active' : ''}
+                  aria-pressed={user?.daily_practice_minutes === value}
+                  onClick={() => {
+                    haptic.select();
+                    void onChangeSchedule({ daily_practice_minutes: value });
+                  }}
+                >
+                  {value}
                 </button>
               ))}
             </div>

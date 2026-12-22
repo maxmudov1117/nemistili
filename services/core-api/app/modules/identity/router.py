@@ -532,6 +532,7 @@ async def update_me(
     db: AsyncSession = Depends(get_db),
 ):
     svc = IdentityService(db)
+    schedule_before = (user.practice_days_per_week, user.daily_practice_minutes)
     updated = await svc.update_profile(
         user=user,
         full_name=body.full_name,
@@ -539,7 +540,13 @@ async def update_me(
         preferred_locale=body.preferred_locale,
         target_cefr_level=body.target_cefr_level,
         target_exam_date=body.target_exam_date,
+        practice_days_per_week=body.practice_days_per_week,
+        daily_practice_minutes=body.daily_practice_minutes,
     )
+    if (updated.practice_days_per_week, updated.daily_practice_minutes) != schedule_before:
+        from app.modules.learning_plan.service import LearningPlanService
+
+        await LearningPlanService(db).reschedule_current_week(updated.id, target_cefr=updated.target_cefr_level)
     return UserPublic.model_validate(updated)
 
 

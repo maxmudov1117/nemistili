@@ -469,6 +469,9 @@ class PracticeService:
         }
 
         lp_progress = await LearningPlanService(self.db).get_self_progress(user.id)
+        weekly_completed, weekly_target = await LearningPlanService(self.db).get_week_counts(
+            user.id, user.practice_days_per_week
+        )
         active_plan = await BillingService(self.db).get_active_subscription_for_user(user.id)
         if not active_plan:
             active_plan = {
@@ -506,8 +509,8 @@ class PracticeService:
             "streak_days": lp_progress.current_streak_days,
             "longest_streak_days": lp_progress.longest_streak_days,
             "total_sessions_completed": lp_progress.total_sessions_completed,
-            "weekly_completed": min(6, lp_progress.total_sessions_completed),
-            "weekly_target": 6,
+            "weekly_completed": weekly_completed,
+            "weekly_target": weekly_target,
             "active_plan": active_plan,
             "plan_code": active_plan.get("code", "freemium"),
             "plan_name": active_plan.get("name", "Bepul (Freemium)"),
