@@ -23,11 +23,11 @@ const FALLBACK_LANDING_PLANS: BillingPlan[] = [
     billing_period: 'monthly',
     billing_period_days: 30,
     subtitle: 'Boshlash va platformani bepul sinash uchun',
-    speaking_minutes_limit: 10,
+    speaking_minutes_limit: 5,
     writing_checks_limit: 2,
     daily_ai_limit: 3,
     features: [
-      '10 daqiqa sinov Speaking (2 × 5 daq)',
+      '5 daqiqa jonli AI Speaking sinovi',
       '1 ta bepul Daraja testi (A1–B2)',
       '2 ta Schreiben yozma AI tekshiruvi',
       'Asosiy xatolar bo‘yicha qisqa tavsiyalar',

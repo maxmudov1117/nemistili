@@ -37,22 +37,23 @@ async def test_speaking_quota_topup_bonus_and_overflow_deduction(
     headers = {"Authorization": f"Bearer {token}"}
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # 1. Check initial Freemium quota (10 min speaking, 2 writing, 1 placement)
+    # 1. Check initial Freemium quota (5 min speaking, 2 writing, 1 placement, 1 mock speaking)
     q0 = await client.get("/v1/billing/quota", headers=headers)
     assert q0.status_code == 200
-    assert q0.json()["speaking_plan_limit_min"] == 10
-    assert q0.json()["speaking_total_remaining_min"] == 10.0
+    assert q0.json()["speaking_plan_limit_min"] == 5
+    assert q0.json()["speaking_total_remaining_min"] == 5.0
     assert q0.json()["writing_limit"] == 2
     assert q0.json()["placement_limit"] == 1
+    assert q0.json()["mock_speaking_limit"] == 1
     assert q0.json()["max_call_sec"] == 360
 
-    # 2. Exhaust Freemium 10 minutes (600 sec)
+    # 2. Exhaust Freemium 5 minutes (300 sec)
     old_sess = DailySpeakingSession(
         user_id=uid,
         persona_id="max-barista",
         mission_id="m1",
         status="completed",
-        duration_sec=600,
+        duration_sec=300,
     )
     db_session.add(old_sess)
     await db_session.commit()
@@ -186,6 +187,61 @@ async def test_writing_and_placement_freemium_quotas(
 
 
 @pytest.mark.asyncio
+async def test_ai_endpoints_require_auth_and_mock_speaking_quota(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    # Unauthenticated calls must be rejected with 401
+    r_sch = await client.post(
+        "/v1/practice/schreiben/evaluate",
+        json={"prompt_id": "p1", "prompt_text": "Test", "text": "Hallo!", "level": "B1", "locale": "uz"},
+    )
+    assert r_sch.status_code == 401
+    r_rep = await client.post(
+        "/v1/practice/sprechen/reply",
+        json={"level": "B1", "mode": "exam", "phase": "teil_1", "history": [], "user_text": "Hallo", "locale": "uz"},
+    )
+    assert r_rep.status_code == 401
+    r_ev = await client.post(
+        "/v1/practice/sprechen/evaluate",
+        json={"level": "B1", "transcript": [{"speaker": "user", "text": "Hallo", "timestamp_sec": 0}], "locale": "uz"},
+    )
+    assert r_ev.status_code == 401
+
+    # Freemium user with 1 completed Sprechen mock is blocked on both reply & evaluate
+    uid_str, token = await create_user_and_token(db_session, phone="+998907775599", full_name="Mock Limit User")
+    uid = uuid.UUID(uid_str)
+    headers = {"Authorization": f"Bearer {token}"}
+    db_session.add(
+        LiveAttemptResult(
+            user_id=uid,
+            result_id=f"sp-mock-1-{uid_str[:6]}",
+            module="sprechen",
+            target_level="B1",
+            locale="uz",
+            result_json={"score_total": 70},
+        )
+    )
+    await db_session.commit()
+
+    blocked_rep = await client.post(
+        "/v1/practice/sprechen/reply",
+        json={"level": "B1", "mode": "exam", "phase": "teil_1", "history": [], "user_text": "Hallo", "locale": "uz"},
+        headers=headers,
+    )
+    assert blocked_rep.status_code == 429
+    assert blocked_rep.json()["code"] == "SPEAKING_MOCK_QUOTA_EXCEEDED"
+
+    blocked_ev = await client.post(
+        "/v1/practice/sprechen/evaluate",
+        json={"level": "B1", "transcript": [{"speaker": "user", "text": "Hallo", "timestamp_sec": 0}], "locale": "uz"},
+        headers=headers,
+    )
+    assert blocked_ev.status_code == 429
+    assert blocked_ev.json()["code"] == "SPEAKING_MOCK_QUOTA_EXCEEDED"
+
+
+@pytest.mark.asyncio
 async def test_expired_subscription_reverts_to_freemium_automatically(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -231,7 +287,7 @@ async def test_expired_subscription_reverts_to_freemium_automatically(
     assert q_expired.status_code == 200
     data_expired = q_expired.json()
     assert data_expired["plan_code"] == "freemium"
-    assert data_expired["speaking_plan_limit_min"] == 10
+    assert data_expired["speaking_plan_limit_min"] == 5
     assert data_expired["writing_limit"] == 2
     assert data_expired["placement_limit"] == 1
     assert data_expired["current_period_end"] is None

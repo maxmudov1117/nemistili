@@ -680,6 +680,7 @@ Return JSON with this exact schema:
         module_code="sprechen",
         user_id=user_id,
         is_premium=is_premium,
+        skip_per_request_free_limit=True,
     )
 
     examiner_text = str(ai_data.get("examiner_text_de") or "").strip()
@@ -830,6 +831,7 @@ Return a JSON object with this EXACT structure (5 text-evaluable criteria totali
         module_code="sprechen",
         user_id=user_id,
         is_premium=is_premium,
+        skip_per_request_free_limit=True,
     )
 
     default_criteria_names = [

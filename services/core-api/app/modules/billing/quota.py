@@ -22,9 +22,10 @@ from app.modules.practice.models import (
 
 MAX_LIVE_CALL_SECONDS = 360  # Hard 6-minute cap per live voice call
 
-DEFAULT_FREEMIUM_SPEAKING_MIN = 10
+DEFAULT_FREEMIUM_SPEAKING_MIN = 5
 DEFAULT_FREEMIUM_WRITING = 2
 DEFAULT_FREEMIUM_PLACEMENT = 1
+DEFAULT_FREEMIUM_MOCK_SPEAKING = 1
 
 
 def is_unlimited_admin(user: User) -> bool:
@@ -192,6 +193,22 @@ async def get_user_quota_summary(db: AsyncSession, user: User) -> dict[str, Any]
         or 0
     )
 
+    mock_speaking_used = int(
+        (
+            await db.execute(
+                select(func.count(LiveAttemptResult.id)).where(
+                    LiveAttemptResult.user_id == user.id,
+                    LiveAttemptResult.module == "sprechen",
+                    LiveAttemptResult.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    mock_speaking_limit: int | None = (
+        None if (unlimited or plan_tier in {"premium", "b2b"}) else DEFAULT_FREEMIUM_MOCK_SPEAKING
+    )
+
     now_utc = _as_utc(utcnow()) or utcnow()
     days_remaining = (
         max(0, math.ceil((period_end - now_utc).total_seconds() / 86400))
@@ -220,6 +237,8 @@ async def get_user_quota_summary(db: AsyncSession, user: User) -> dict[str, Any]
         "writing_remaining": None if (unlimited or writing_limit is None) else max(0, writing_limit - writing_used),
         "placement_used": placement_used,
         "placement_limit": None if unlimited else placement_limit,
+        "mock_speaking_used": mock_speaking_used,
+        "mock_speaking_limit": mock_speaking_limit,
     }
 
 
@@ -261,8 +280,8 @@ async def enforce_speaking_quota(db: AsyncSession, user: User) -> dict[str, Any]
         raise AppError(
             code="SPEAKING_QUOTA_EXCEEDED",
             message=(
-                "Jonli Speaking daqiqa limitingiz tugadi. "
-                "Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
+                "5 daqiqalik bepul Speaking sinovi tugadi. "
+                "Davom etish uchun Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
                 "Kuymas +60 daqiqa (25 000 so'm) paketini tanlang."
             ),
             status_code=429,
@@ -293,6 +312,20 @@ async def enforce_placement_quota(db: AsyncSession, user: User) -> None:
             message=(
                 "Bepul tarifda 1 ta Daraja testi mavjud. "
                 "Qayta topshirish uchun Standart yoki Pro tarifga o'ting."
+            ),
+            status_code=429,
+        )
+
+
+async def enforce_mock_speaking_quota(db: AsyncSession, user: User) -> None:
+    summary = await get_user_quota_summary(db, user)
+    limit = summary["mock_speaking_limit"]
+    if not summary["is_unlimited"] and limit is not None and summary["mock_speaking_used"] >= limit:
+        raise AppError(
+            code="SPEAKING_MOCK_QUOTA_EXCEEDED",
+            message=(
+                "Bepul tarifda 1 ta Sprechen Mock imtihoni mavjud. "
+                "Cheksiz Mock imtihonlar uchun Standart (39 000 so'm) yoki Pro (79 000 so'm) tarifga o'ting."
             ),
             status_code=429,
         )

@@ -581,20 +581,25 @@ async def _resolve_optional_caller(
         return None, False
 
 
+async def _is_user_premium(db: AsyncSession, user: User) -> bool:
+    from app.modules.billing.quota import is_unlimited_admin
+
+    if is_unlimited_admin(user):
+        return True
+    sub = await BillingService(db).get_active_subscription_for_user(user.id)
+    return bool(sub and str(sub.get("tier") or "") in {"premium", "b2b"})
+
+
 @router.post("/schreiben/evaluate")
 async def evaluate_schreiben_endpoint(
     body: LiveSchreibenEvaluateRequest,
-    authorization: str | None = Header(default=None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    uid, is_prem = await _resolve_optional_caller(authorization, db)
-    if uid is not None:
-        from app.modules.billing.quota import enforce_writing_quota
-        from app.modules.identity.service import IdentityService
+    from app.modules.billing.quota import enforce_writing_quota
 
-        caller = await IdentityService(db).get_user_by_id(uid)
-        if caller is not None:
-            await enforce_writing_quota(db, caller)
+    is_prem = await _is_user_premium(db, current_user)
+    await enforce_writing_quota(db, current_user)
     return await evaluate_schreiben_live(
         db,
         prompt_id=body.prompt_id,
@@ -602,7 +607,7 @@ async def evaluate_schreiben_endpoint(
         text=body.text,
         level=body.level,
         locale=body.locale,
-        user_id=uid,
+        user_id=current_user.id,
         is_premium=is_prem,
     )
 
@@ -610,10 +615,13 @@ async def evaluate_schreiben_endpoint(
 @router.post("/sprechen/reply")
 async def reply_sprechen_endpoint(
     body: LiveSprechenReplyRequest,
-    authorization: str | None = Header(default=None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    uid, is_prem = await _resolve_optional_caller(authorization, db)
+    from app.modules.billing.quota import enforce_mock_speaking_quota
+
+    is_prem = await _is_user_premium(db, current_user)
+    await enforce_mock_speaking_quota(db, current_user)
     return await reply_sprechen_live(
         level=body.level,
         mode=body.mode,
@@ -622,7 +630,7 @@ async def reply_sprechen_endpoint(
         user_text=body.user_text,
         locale=body.locale,
         db=db,
-        user_id=uid,
+        user_id=current_user.id,
         is_premium=is_prem,
     )
 
@@ -630,16 +638,19 @@ async def reply_sprechen_endpoint(
 @router.post("/sprechen/evaluate")
 async def evaluate_sprechen_endpoint(
     body: LiveSprechenEvaluateRequest,
-    authorization: str | None = Header(default=None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    uid, is_prem = await _resolve_optional_caller(authorization, db)
+    from app.modules.billing.quota import enforce_mock_speaking_quota
+
+    is_prem = await _is_user_premium(db, current_user)
+    await enforce_mock_speaking_quota(db, current_user)
     return await evaluate_sprechen_live(
         db,
         level=body.level,
         transcript=[t.model_dump() for t in body.transcript],
         locale=body.locale,
-        user_id=uid,
+        user_id=current_user.id,
         is_premium=is_prem,
     )
 

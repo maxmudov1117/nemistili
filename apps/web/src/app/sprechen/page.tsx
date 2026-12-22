@@ -1024,12 +1024,27 @@ function SprechenContent() {
           {dailyError && (
             <div
               role="alert"
-              className="panel"
-              style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--accent-tint)' }}
+              className="panel row-between"
+              style={{
+                borderColor: 'var(--accent)',
+                backgroundColor: 'var(--accent-tint)',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+              }}
             >
-              <p className="small" style={{ color: 'var(--accent)', fontWeight: 500 }}>
+              <p className="small" style={{ color: 'var(--accent)', fontWeight: 500, margin: 0 }}>
                 {dailyError}
               </p>
+              {/(tugadi|limit|tarif|Standart)/i.test(dailyError) && (
+                <Link href="/pricing" className="btn btn-primary btn-sm">
+                  {locale === 'ru'
+                    ? 'Смотреть тарифы →'
+                    : locale === 'de'
+                      ? 'Tarife ansehen →'
+                      : 'Tariflarni ko‘rish →'}
+                </Link>
+              )}
             </div>
           )}
 
@@ -2849,19 +2864,32 @@ function SprechenContent() {
           </section>
 
           {errorMsg && (
-            <p
+            <div
               role="alert"
-              className="small"
+              className="row-between"
               style={{
-                color: 'var(--accent)',
-                fontWeight: 500,
                 padding: '0.75rem 1rem',
                 border: '1px solid var(--accent)',
                 backgroundColor: 'var(--accent-tint)',
+                borderRadius: '10px',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+                alignItems: 'center',
               }}
             >
-              {errorMsg}
-            </p>
+              <p className="small" style={{ color: 'var(--accent)', fontWeight: 500, margin: 0 }}>
+                {errorMsg}
+              </p>
+              {/(tugadi|limit|tarif|Standart)/i.test(errorMsg) && (
+                <Link href="/pricing" className="btn btn-primary btn-sm">
+                  {locale === 'ru'
+                    ? 'Смотреть тарифы →'
+                    : locale === 'de'
+                      ? 'Tarife ansehen →'
+                      : 'Tariflarni ko‘rish →'}
+                </Link>
+              )}
+            </div>
           )}
 
           {/* Live Transcript & Text Input */}

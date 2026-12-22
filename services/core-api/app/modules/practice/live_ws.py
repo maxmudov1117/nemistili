@@ -234,9 +234,9 @@ async def handle_daily_live_websocket(
             {
                 "type": "quota_exceeded",
                 "message": (
-                    "Jonli Speaking daqiqa limitingiz tugadi. "
-                    "Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
-                    "Kuymas +60 daqiqa (25 000 so'm) paketini oling."
+                    "5 daqiqalik bepul Speaking sinovi tugadi. "
+                    "Davom etish uchun Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
+                    "Kuymas +60 daqiqa (25 000 so'm) paketini tanlang."
                 ),
             }
         )

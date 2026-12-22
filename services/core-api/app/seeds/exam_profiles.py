@@ -428,13 +428,13 @@ async def seed_exam_profiles(db: AsyncSession) -> dict:
             trial_days=0,
             features_json={
                 "daily_tasks": 2,
-                "speaking_minutes_limit": 10,
-                "ai_speaking_monthly": 10,
+                "speaking_minutes_limit": 5,
+                "ai_speaking_monthly": 5,
                 "ai_writing_monthly": 2,
                 "placement_limit": 1,
                 "subtitle": "Boshlash va platformani bepul sinash uchun",
                 "features": [
-                    "10 daqiqa jonli AI Speaking sinovi (2 × 5 daq)",
+                    "5 daqiqa jonli AI Speaking sinovi",
                     "1 ta bepul CEFR daraja testi (A1–B2)",
                     "2 ta yozma Schreiben AI tekshiruvi",
                     "Asosiy xatolar bo'yicha qisqa tavsiyalar",
