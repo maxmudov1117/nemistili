@@ -4,6 +4,17 @@ import React from 'react';
 
 const BANDS = ['A1', 'A2', 'B1', 'B2', 'C1'] as const;
 
+/**
+ * Position on the A1–C1 axis (0–100). The score is a percentage within an exam level,
+ * not a place on the CEFR axis, so the band decides where the marker goes.
+ */
+function bandPosition(band: string): number | null {
+  const match = /\b(A1|A2|B1|B2|C1)(?:\.([12]))?/.exec(band);
+  if (!match) return null;
+  const start = BANDS.indexOf(match[1] as (typeof BANDS)[number]) * 20;
+  return start + (match[2] === '1' ? 5 : match[2] === '2' ? 15 : 10);
+}
+
 interface CefrScaleBarProps {
   label: string;
   band: string;
@@ -20,8 +31,9 @@ export function CefrScaleBar({
   highlight = false,
 }: CefrScaleBarProps) {
   const clamped = Math.max(0, Math.min(100, score));
-  const rangeStart = confidenceMargin ? Math.max(0, clamped - confidenceMargin) : null;
-  const rangeEnd = confidenceMargin ? Math.min(100, clamped + confidenceMargin) : null;
+  const position = bandPosition(band) ?? clamped;
+  const rangeStart = confidenceMargin ? Math.max(0, position - confidenceMargin) : null;
+  const rangeEnd = confidenceMargin ? Math.min(100, position + confidenceMargin) : null;
 
   return (
     <div className="stack-xs" style={{ paddingBlock: '0.5rem' }}>
@@ -74,7 +86,7 @@ export function CefrScaleBar({
             left: 0,
             top: 0,
             bottom: 0,
-            width: `${clamped}%`,
+            width: `${position}%`,
             backgroundColor: highlight ? 'var(--accent)' : 'var(--ink)',
             zIndex: 1,
           }}
