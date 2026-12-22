@@ -474,7 +474,6 @@ async def seed_exam_profiles(db: AsyncSession) -> dict:
                 "speaking_minutes_limit": 220,
                 "ai_speaking_monthly": 220,
                 "ai_writing_monthly": 80,
-                "badge": "Eng ommabop",
                 "subtitle": "Intensiv tayyorgarlik va har kungi jonli suhbat",
                 "features": [
                     "220 daqiqa jonli AI Speaking (kuniga ~7 daq)",
