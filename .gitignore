@@ -12,3 +12,6 @@ coverage/
 *.db
 *.sqlite3
 .DS_Store
+
+# Kept locally only
+/marketing/
