@@ -142,6 +142,7 @@ async def call_gemini_json(
     user_id: uuid.UUID | None = None,
     is_premium: bool = False,
     skip_per_request_free_limit: bool = False,
+    prompt_version: str = "live-v1",
 ) -> dict[str, Any]:
     """Call Google Gemini generateContent REST API, enforce guardrails, strip PII, and log AIRequestLog."""
     await _enforce_ai_guardrails(
@@ -275,7 +276,7 @@ async def call_gemini_json(
                         trace_id=get_trace_id(),
                         module_code=module_code,
                         model_name=model,
-                        prompt_version="live-v1",
+                        prompt_version=prompt_version,
                         latency_ms=latency_ms,
                         input_tokens=input_tokens,
                         output_tokens=output_tokens,

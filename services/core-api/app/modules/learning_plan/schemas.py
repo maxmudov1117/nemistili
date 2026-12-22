@@ -14,6 +14,7 @@ class SkillStateOut(BaseModel):
     mastery_score: float
     practice_count: int
     is_weak: bool
+    topic_code: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -23,6 +24,7 @@ class PlanItemOut(BaseModel):
     day_of_week: int
     skill_focus: str
     recommended_module: str
+    topic_code: str | None = None
     title_uz: str
     description_uz: str
     estimated_minutes: int

@@ -12,14 +12,14 @@ from app.core.database import utcnow
 from app.core.errors import AppError
 from app.modules.learning_plan.models import LearnerStreak, LearningPlan, PlanItem, SkillState
 from app.modules.learning_plan.schemas import LearningPlanOut, PlanItemOut, SelfProgressOut, SkillStateOut
+from app.modules.learning_plan.topics import LISTENING, READING, TOPICS, classify_topic, topic_name_uz
 
-DEFAULT_WEAK_SKILLS = [
-    ("Perfekt zamoni", "schreiben"),
-    ("taklif/rozilik berish iboralari", "sprechen"),
-    ("bog'lovchilar (weil/obwohl/deshalb)", "lesen"),
-    ("eshitib tushunish (asosiy g'oya)", "hoeren"),
-]
-
+# Practised until the learner's own mistakes are known
+DEFAULT_TOPICS = ("perfekt", "polite_requests", "nebensatz")
+# Conversations alternate with reading and listening, which need no speaking minutes
+_EXERCISE_CYCLE = (None, READING, None, LISTENING)
+_MODULES = {READING: "lesen", LISTENING: "hoeren"}
+WEAK_BELOW = 70.0
 
 DEFAULT_DAYS_PER_WEEK = 5
 DEFAULT_MINUTES = 20
@@ -45,6 +45,16 @@ def pick_practice_days(days_per_week: int, today: int, busy: set[int]) -> list[i
     return [free[i * len(free) // count] for i in range(count)]
 
 
+def _exercise_texts(code: str, day: int, minutes: int, target_cefr: str) -> dict[str, str]:
+    name = topic_name_uz(code)
+    kind = "Shu mavzuda suhbat" if code in TOPICS else "Mashq"
+    return {
+        "skill_focus": name,
+        "title_uz": f"{day}-kun: {name} ({target_cefr})",
+        "description_uz": f"{kind}: {minutes} daqiqa.",
+    }
+
+
 class LearningPlanService:
     """Declared internal service interface for the `learning_plan` module."""
 
@@ -57,29 +67,101 @@ class LearningPlanService:
         weak_skills: list[str],
         score_percent: float,
     ) -> None:
-        """Update SkillState records and personal streak (strictly self-comparison)."""
-        for skill in weak_skills:
-            stmt = select(SkillState).where(
-                SkillState.user_id == user_id,
-                SkillState.skill_key == skill,
-            )
-            state = (await self.db.execute(stmt)).scalar_one_or_none()
-            if not state:
-                state = SkillState(
-                    user_id=user_id,
-                    skill_key=skill,
-                    mastery_score=min(55.0, score_percent),
-                    practice_count=1,
-                    is_weak=True,
-                )
-                self.db.add(state)
-            else:
-                state.practice_count += 1
-                state.mastery_score = round((state.mastery_score * 0.7) + (score_percent * 0.3), 1)
-                state.is_weak = state.mastery_score < 70.0
+        """Update SkillState records and personal streak (strictly self-comparison).
+
+        A mistake never raises a skill, however good the rest of the session was.
+        """
+        mistake_score = min(55.0, score_percent)
+        for key in dict.fromkeys(classify_topic(skill) or skill for skill in weak_skills):
+            await self._apply_skill_score(user_id, key, mistake_score)
 
         await self._update_streak(user_id, score_percent)
         await self.db.flush()
+        await self._bring_weak_topics_into_week(user_id)
+
+    async def record_topic_practice(self, user_id: uuid.UUID, topic_code: str, score_percent: float) -> None:
+        """Result of a conversation devoted to one topic; the only signal that can raise it."""
+        await self._apply_skill_score(user_id, topic_code, score_percent)
+        await self.db.flush()
+
+    async def _apply_skill_score(self, user_id: uuid.UUID, key: str, score_percent: float) -> None:
+        """`key` is a topic code, or the raw name of a skill outside the topic list."""
+        states = (await self.db.execute(select(SkillState).where(SkillState.user_id == user_id))).scalars().all()
+        # Older data may hold one topic under several names; they all follow the new result
+        matching = [s for s in states if (s.topic_code or s.skill_key) == key]
+        for state in matching:
+            state.practice_count += 1
+            state.mastery_score = round((state.mastery_score * 0.7) + (score_percent * 0.3), 1)
+            state.is_weak = state.mastery_score < WEAK_BELOW
+        if not matching:
+            self.db.add(
+                SkillState(
+                    user_id=user_id,
+                    skill_key=topic_name_uz(key) if key in TOPICS else key[:128],
+                    mastery_score=score_percent,
+                    practice_count=1,
+                    is_weak=score_percent < WEAK_BELOW,
+                )
+            )
+            await self.db.flush()
+
+    async def _rank_topics(self, user_id: uuid.UUID) -> tuple[list[str], list[str]]:
+        """(weak topics, all other topics), each in the order they should be practised."""
+        stmt = select(SkillState).where(SkillState.user_id == user_id).order_by(SkillState.mastery_score.asc())
+        states = [s for s in (await self.db.execute(stmt)).scalars().all() if s.topic_code]
+        weak = list(dict.fromkeys(s.topic_code for s in states if s.is_weak))
+        mastered = [code for code in dict.fromkeys(s.topic_code for s in states) if code not in weak]
+        unknown = [code for code in dict.fromkeys((*DEFAULT_TOPICS, *TOPICS)) if code not in weak + mastered]
+        return weak, unknown + mastered
+
+    async def _bring_weak_topics_into_week(self, user_id: uuid.UUID) -> None:
+        """Give this week's remaining general conversations to newly found weak topics."""
+        plan = await self._current_plan(user_id)
+        if plan is None:
+            return
+        stmt = (
+            select(PlanItem)
+            .where(PlanItem.plan_id == plan.id, PlanItem.deleted_at.is_(None))
+            .order_by(PlanItem.day_of_week.asc())
+        )
+        items = list((await self.db.execute(stmt)).scalars().all())
+        weak, _ = await self._rank_topics(user_id)
+        planned = {item.topic_code for item in items}
+        missing = [code for code in weak if code not in planned]
+        today = _local_today().isoweekday()
+        replaceable = [
+            item for item in items
+            if not item.completed and item.day_of_week >= today
+            and item.topic_code in TOPICS and item.topic_code not in weak
+        ]
+        for item, code in zip(replaceable, missing):
+            item.topic_code = code
+            for field, text in _exercise_texts(
+                code, item.day_of_week, item.estimated_minutes, plan.target_cefr
+            ).items():
+                setattr(item, field, text)
+        await self.db.flush()
+
+    async def complete_topic_exercise(self, user_id: uuid.UUID, topic_code: str) -> None:
+        """Tick off this week's first open exercise on the topic, if there is one."""
+        plan = await self._current_plan(user_id)
+        if plan is None:
+            return
+        stmt = (
+            select(PlanItem)
+            .where(
+                PlanItem.plan_id == plan.id,
+                PlanItem.topic_code == topic_code,
+                PlanItem.completed.is_(False),
+                PlanItem.deleted_at.is_(None),
+            )
+            .order_by(PlanItem.day_of_week.asc())
+            .limit(1)
+        )
+        item = (await self.db.execute(stmt)).scalar_one_or_none()
+        if item is not None:
+            item.completed = True
+            await self.db.flush()
 
     async def _update_streak(self, user_id: uuid.UUID, score_percent: float) -> LearnerStreak:
         today = utcnow().date()
@@ -135,14 +217,6 @@ class LearningPlanService:
             )
             finished.extend((await self.db.execute(done_stmt)).scalars().all())
 
-        weak_stmt = (
-            select(SkillState)
-            .where(SkillState.user_id == user_id, SkillState.is_weak.is_(True))
-            .order_by(SkillState.mastery_score.asc())
-            .limit(5)
-        )
-        weak_states = list((await self.db.execute(weak_stmt)).scalars().all())
-
         plan = LearningPlan(
             user_id=user_id,
             week_start_date=week_start,
@@ -152,53 +226,41 @@ class LearningPlanService:
         self.db.add(plan)
         await self.db.flush()
 
-        focus_list: list[tuple[str, str]] = [
-            (s.skill_key, "sprechen" if "ibora" in s.skill_key.lower() else "schreiben")
-            for s in weak_states
-        ]
-        for skill, mod in DEFAULT_WEAK_SKILLS:
-            if len(focus_list) >= 5:
-                break
-            if all(existing[0] != skill for existing in focus_list):
-                focus_list.append((skill, mod))
-
-        items: list[PlanItem] = []
-
-        def add_item(day: int, skill: str, mod: str, item_minutes: int, title: str, description: str, done: bool):
-            item = PlanItem(
-                plan_id=plan.id,
-                day_of_week=day,
-                skill_focus=skill,
-                recommended_module=mod,
-                title_uz=title,
-                description_uz=description,
-                estimated_minutes=item_minutes,
-                completed=done,
-            )
-            self.db.add(item)
-            items.append(item)
-
         # Finished work stays visible when the plan is rebuilt
-        for old in finished:
-            add_item(
-                old.day_of_week, old.skill_focus, old.recommended_module, old.estimated_minutes,
-                old.title_uz, old.description_uz, True,
+        items = [
+            PlanItem(
+                plan_id=plan.id,
+                day_of_week=old.day_of_week,
+                skill_focus=old.skill_focus,
+                recommended_module=old.recommended_module,
+                topic_code=old.topic_code,
+                title_uz=old.title_uz,
+                description_uz=old.description_uz,
+                estimated_minutes=old.estimated_minutes,
+                completed=True,
             )
-
-        done_skills = {old.skill_focus for old in finished}
-        # Skills not practised yet this week come first, each group weakest first
-        focus_list = [f for f in focus_list if f[0] not in done_skills] + [
-            f for f in focus_list if f[0] in done_skills
+            for old in finished
         ]
+
+        weak, others = await self._rank_topics(user_id)
+        done_topics = {old.topic_code for old in finished}
+        # Topics already practised this week come last
+        topics = iter(sorted(weak + others, key=lambda code: code in done_topics))
         days = pick_practice_days(days_per_week, today.isoweekday(), {old.day_of_week for old in finished})
-        for idx, day in enumerate(days):
-            skill, mod = focus_list[idx % len(focus_list)]
-            add_item(
-                day, skill, mod, minutes,
-                f"{day}-kun: {skill} mashqi ({target_cefr})",
-                f"Zaif ko'nikmani kuchaytirish uchun {mod} modulida {minutes} daqiqalik maqsadli mashq.",
-                False,
+        for position, day in enumerate(days, start=len(finished)):
+            code = _EXERCISE_CYCLE[position % len(_EXERCISE_CYCLE)] or next(topics)
+            items.append(
+                PlanItem(
+                    plan_id=plan.id,
+                    day_of_week=day,
+                    recommended_module=_MODULES.get(code, "sprechen"),
+                    topic_code=code,
+                    estimated_minutes=minutes,
+                    completed=False,
+                    **_exercise_texts(code, day, minutes, target_cefr),
+                )
             )
+        self.db.add_all(items)
         items.sort(key=lambda item: item.day_of_week)
 
         await self.db.flush()
@@ -344,10 +406,13 @@ class LearningPlanService:
 
         skills_stmt = (
             select(SkillState)
-            .where(SkillState.user_id == user_id)
+            .where(SkillState.user_id == user_id, SkillState.is_weak.is_(True))
             .order_by(SkillState.mastery_score.asc())
         )
-        skills = list((await self.db.execute(skills_stmt)).scalars().all())
+        by_topic: dict[str, SkillState] = {}
+        for state in (await self.db.execute(skills_stmt)).scalars().all():
+            by_topic.setdefault(state.topic_code or state.skill_key, state)
+        skills = list(by_topic.values())
 
         if not streak:
             return SelfProgressOut(
