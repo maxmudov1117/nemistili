@@ -372,10 +372,10 @@ async def test_bilingual_live_ws_instruction_and_auth_guards(db_session: AsyncSe
         dialogue_mode="free_chat",
         learner_level="B1",
         target_reply_level="B2",
-        learner_name="Bekmurod Maxmudov",
+        learner_name="Aziz Karimov",
         locale="uz",
     )
-    assert "Bekmurod" in instr
+    assert "Aziz" in instr
     assert "Uzbek" in instr
     assert "German" in instr
     assert "B2" in instr

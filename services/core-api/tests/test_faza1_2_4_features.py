@@ -495,10 +495,10 @@ async def test_learner_dashboard_and_ai_logging_kill_switch_and_pii_strip(
     assert set(dash["skill_scores"].keys()) == {"lesen", "hoeren", "schreiben", "sprechen"}
 
     # PII stripping check
-    stripped = strip_prompt_pii("Mening emailim test@example.com, tel +998901234567, karta 9860 1901 1271 6385")
+    stripped = strip_prompt_pii("Mening emailim test@example.com, tel +998901234567, karta 9860000000000000")
     assert "test@example.com" not in stripped
     assert "+998901234567" not in stripped
-    assert "9860 1901 1271 6385" not in stripped
+    assert "9860000000000000" not in stripped
 
     # Mock Gemini call to verify AIRequestLog persistence + PII stripped before sending
     captured_payloads: list[dict] = []
