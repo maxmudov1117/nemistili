@@ -80,6 +80,49 @@ def test_reminder_task_runs_twice_in_one_worker_process(monkeypatch: pytest.Monk
     assert len(calls) == 2 and len(disposed) == 2
 
 
+@pytest.mark.asyncio
+async def test_unverified_session_cannot_replace_2fa_secret(client: AsyncClient, db_session: AsyncSession):
+    uid, token = await create_user_and_token(db_session, roles=[UserRole.SUPER_ADMIN])
+
+    # First enrolment works and keeps the enrolling session verified.
+    first = await client.post("/v1/auth/2fa/enable", headers=_h(token))
+    assert first.status_code == 200
+    assert (await client.get("/v1/admin/users", headers=_h(token))).status_code == 200
+
+    # A different login that has not passed 2FA must not be able to rotate the secret.
+    for session in (await db_session.execute(select(DeviceSession))).scalars():
+        session.two_factor_verified = False
+    await db_session.commit()
+    before = (await _get_user(db_session, uid)).two_factor_secret_hash
+
+    blocked = await client.post("/v1/auth/2fa/enable", headers=_h(token))
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == "TWO_FA_REQUIRED"
+    assert (await _get_user(db_session, uid)).two_factor_secret_hash == before
+
+    # The real code still verifies, after which rotation is allowed.
+    ok = await client.post(
+        "/v1/auth/2fa/verify", headers=_h(token), json={"code": first.json()["recovery_code"]}
+    )
+    assert ok.status_code == 200
+    assert (await client.post("/v1/auth/2fa/enable", headers=_h(token))).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_otp_attempt_limit_survives_request_rollback(client: AsyncClient):
+    phone = "+998901234567"
+    code = (await client.post("/v1/auth/otp/request", json={"phone": phone})).json()["debug_code"]
+    bad = "111111" if code != "111111" else "222222"
+
+    for _ in range(5):
+        r = await client.post("/v1/auth/otp/verify", json={"phone": phone, "code": bad})
+        assert r.json()["code"] == "OTP_INVALID"
+
+    locked = await client.post("/v1/auth/otp/verify", json={"phone": phone, "code": code})
+    assert locked.status_code == 429
+    assert locked.json()["code"] == "OTP_MAX_ATTEMPTS"
+
+
 def test_otp_mock_mode_is_off_by_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("OTP_MOCK_MODE", raising=False)
     assert Settings(_env_file=None).OTP_MOCK_MODE is False

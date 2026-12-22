@@ -577,11 +577,11 @@ async def revoke_device_session(
 
 @router.post("/auth/2fa/enable", response_model=Enable2FAResponse)
 async def enable_two_factor(
-    user: User = Depends(get_current_user),
+    auth: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ):
     svc = IdentityService(db)
-    recovery_code = await svc.enable_2fa(user)
+    recovery_code = await svc.enable_2fa(auth.user, auth.session)
     return Enable2FAResponse(two_factor_enabled=True, recovery_code=recovery_code)
 
 

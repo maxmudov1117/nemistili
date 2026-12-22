@@ -418,7 +418,8 @@ class IdentityService:
 
         if challenge.code_hash != hash_secret(code):
             challenge.attempts += 1
-            await self.db.flush()
+            # The raised error rolls the request back, so the counter must be committed first.
+            await self.db.commit()
             raise AppError(code="OTP_INVALID", message="Invalid verification code.", status_code=400)
 
         challenge.consumed_at = now
@@ -757,7 +758,14 @@ class IdentityService:
         session.revoked_at = utcnow()
         await self.db.flush()
 
-    async def enable_2fa(self, user: User) -> str:
+    async def enable_2fa(self, user: User, session: DeviceSession) -> str:
+        # Replacing an existing secret requires a session that already passed 2FA.
+        if user.two_factor_enabled and user.two_factor_secret_hash and not session.two_factor_verified:
+            raise AppError(
+                code="TWO_FA_REQUIRED",
+                message="Two-factor authentication verification is required to change the 2FA code.",
+                status_code=403,
+            )
         recovery_code = f"SW-{secrets.token_hex(4).upper()}"
         user.two_factor_enabled = True
         user.two_factor_secret_hash = hash_secret(recovery_code)
