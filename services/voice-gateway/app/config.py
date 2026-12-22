@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,10 +22,15 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     service_name: str = Field(default="voice-gateway")
-    environment: str = Field(default="development")
+    environment: str = Field(
+        default="development",
+        validation_alias=AliasChoices("app_env", "environment"),
+    )
     log_level: str = Field(default="INFO")
 
     # Concurrency, resume window, and latency SLO
@@ -71,6 +76,15 @@ class Settings(BaseSettings):
     # Security
     secret_key: str = Field(default="dev-secret-change-in-production")
     require_signed_session_token: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def _harden_production(self) -> "Settings":
+        """In production, never accept unsigned tokens or a publicly known signing secret."""
+        if self.environment.strip().lower() == "production":
+            if len(self.secret_key) < 32 or self.secret_key.startswith(("dev-", "change-me")):
+                raise ValueError("SECRET_KEY must be a unique value of at least 32 characters in production.")
+            self.require_signed_session_token = True
+        return self
 
     @property
     def gemini_model(self) -> str:

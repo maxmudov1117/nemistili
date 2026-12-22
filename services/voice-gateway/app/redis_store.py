@@ -68,16 +68,12 @@ class _MemoryBackend:
     def _is_expired(self, expires_at: float | None) -> bool:
         return expires_at is not None and time.monotonic() >= expires_at
 
-    async def set(self, key: str, value: str, ex: int | None = None) -> None:
-        async with self._lock:
-            expires_at = (time.monotonic() + ex) if ex is not None else None
-            self._data[key] = (value, expires_at)
-
-    async def setnx(self, key: str, value: str, ex: int | None = None) -> bool:
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool | None:
+        """Mirror redis-py: returns None when `nx` is set and the key already exists."""
         async with self._lock:
             existing = self._data.get(key)
-            if existing is not None and not self._is_expired(existing[1]):
-                return False
+            if nx and existing is not None and not self._is_expired(existing[1]):
+                return None
             expires_at = (time.monotonic() + ex) if ex is not None else None
             self._data[key] = (value, expires_at)
             return True
@@ -267,7 +263,7 @@ class RedisSessionStore:
 
         token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         used_key = f"{self.USED_TOKEN_PREFIX}{token_digest}"
-        first_use = await self.backend.setnx(used_key, "1", ex=3600)
+        first_use = await self.backend.set(used_key, "1", ex=3600, nx=True)
         if not first_use:
             return False, None
 
