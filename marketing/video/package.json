@@ -6,6 +6,7 @@
     "studio": "remotion studio src/index.ts",
     "render:d01-09": "remotion render src/index.ts d01-09 out/d01-09.mp4 --codec=h264 --audio-codec=aac",
     "render:d01-14": "remotion render src/index.ts d01-14 out/d01-14.mp4 --codec=h264 --audio-codec=aac",
+    "render:d02-09": "remotion render src/index.ts d02-09 out/d02-09.mp4 --codec=h264 --audio-codec=aac",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

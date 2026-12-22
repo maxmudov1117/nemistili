@@ -8,6 +8,7 @@ interface BrandFrameProps {
   subtitle?: string;
   tag?: string;
   darkBg?: boolean;
+  subtitleFontSize?: number;
   fontDisplay: string;
   fontBody: string;
   fontMono: string;
@@ -18,6 +19,7 @@ export const BrandFrame: React.FC<BrandFrameProps> = ({
   subtitle,
   tag = 'FOYDA · 01',
   darkBg = false,
+  subtitleFontSize = 28,
   fontDisplay,
   fontBody,
   fontMono,
@@ -168,7 +170,7 @@ export const BrandFrame: React.FC<BrandFrameProps> = ({
               borderRadius: 8,
               padding: '14px 24px',
               fontFamily: fontBody,
-              fontSize: 28,
+              fontSize: subtitleFontSize,
               fontWeight: 700,
               lineHeight: 1.24,
               textAlign: 'center',
