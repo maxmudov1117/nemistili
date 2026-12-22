@@ -628,15 +628,13 @@ class BillingService:
             for r in receipts
         ]
 
-    async def approve_manual_receipt(
-        self,
-        receipt_id: uuid.UUID,
-        reviewer_id: uuid.UUID | None = None,
-        admin_note: str | None = None,
-    ) -> ManualReceiptOut:
-        stmt = select(ManualPaymentReceipt).where(
-            ManualPaymentReceipt.id == receipt_id,
-            ManualPaymentReceipt.deleted_at.is_(None),
+    async def _lock_pending_receipt(self, receipt_id: uuid.UUID) -> ManualPaymentReceipt:
+        """Load a pending receipt and lock its row, so two admins cannot process it at once."""
+        stmt = (
+            select(ManualPaymentReceipt)
+            .where(ManualPaymentReceipt.id == receipt_id, ManualPaymentReceipt.deleted_at.is_(None))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         receipt = (await self.db.execute(stmt)).scalar_one_or_none()
         if not receipt:
@@ -647,6 +645,33 @@ class BillingService:
                 message=f"Receipt is already '{receipt.status}'.",
                 status_code=400,
             )
+        return receipt
+
+    async def _paid_until(self, user_id: uuid.UUID, now: datetime) -> datetime:
+        """End of the time the user has already paid for, or `now` when there is none.
+
+        Trials and free plans are ignored: users can create those themselves without paying.
+        """
+        stmt = (
+            select(func.max(Subscription.current_period_end))
+            .join(Plan, Plan.id == Subscription.plan_id)
+            .where(
+                Subscription.user_id == user_id,
+                Subscription.status == SubscriptionStatus.ACTIVE.value,
+                Subscription.deleted_at.is_(None),
+                Plan.price_tiyin > 0,
+            )
+        )
+        paid_until = _as_utc((await self.db.execute(stmt)).scalar_one_or_none())
+        return max(now, paid_until) if paid_until else now
+
+    async def approve_manual_receipt(
+        self,
+        receipt_id: uuid.UUID,
+        reviewer_id: uuid.UUID | None = None,
+        admin_note: str | None = None,
+    ) -> ManualReceiptOut:
+        receipt = await self._lock_pending_receipt(receipt_id)
 
         now = utcnow()
         receipt.status = "approved"
@@ -658,9 +683,17 @@ class BillingService:
         plan = await self.get_plan_by_id(receipt.plan_id)
         is_topup = plan.tier == "topup" or bool((plan.features_json or {}).get("is_topup"))
 
-        from app.modules.identity.service import IdentityService
+        from app.modules.identity.models import User
 
-        user = await IdentityService(self.db).get_user_by_id(receipt.user_id)
+        # Lock the learner too: two different receipts must not overwrite each other's minutes or days.
+        user = (
+            await self.db.execute(
+                select(User)
+                .where(User.id == receipt.user_id, User.deleted_at.is_(None))
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
 
         if is_topup:
             added_min = int((plan.features_json or {}).get("bonus_minutes") or 60)
@@ -692,6 +725,8 @@ class BillingService:
             return self._serialize_receipt(receipt, plan=plan, user=user)
 
         period_days = plan.billing_period_days if plan.billing_period_days > 0 else 30
+        # An early renewal extends the days already paid for instead of replacing them.
+        period_end = await self._paid_until(receipt.user_id, now) + timedelta(days=period_days)
 
         # Activate existing subscription or create a new active subscription
         sub_stmt = (
@@ -708,7 +743,7 @@ class BillingService:
                 status=SubscriptionStatus.ACTIVE.value,
                 provider="manual_card",
                 current_period_start=now,
-                current_period_end=now + timedelta(days=period_days),
+                current_period_end=period_end,
             )
             self.db.add(sub)
             await self.db.flush()
@@ -717,7 +752,7 @@ class BillingService:
             sub.status = SubscriptionStatus.ACTIVE.value
             sub.provider = "manual_card"
             sub.current_period_start = now
-            sub.current_period_end = now + timedelta(days=period_days)
+            sub.current_period_end = period_end
             sub.grace_until = None
             sub.canceled_at = None
 
@@ -739,7 +774,7 @@ class BillingService:
         if user and user.telegram_id:
             await send_telegram_text(
                 user.telegram_id,
-                f"To'lovingiz tasdiqlandi! '{plan.name}' tarifi {period_days} kunga faollashtirildi. Omad!",
+                f"To'lovingiz tasdiqlandi! '{plan.name}' tarifi {period_end:%d.%m.%Y} gacha faol. Omad!",
             )
 
         return self._serialize_receipt(receipt, plan=plan, user=user)
@@ -750,19 +785,7 @@ class BillingService:
         reviewer_id: uuid.UUID | None = None,
         admin_note: str | None = None,
     ) -> ManualReceiptOut:
-        stmt = select(ManualPaymentReceipt).where(
-            ManualPaymentReceipt.id == receipt_id,
-            ManualPaymentReceipt.deleted_at.is_(None),
-        )
-        receipt = (await self.db.execute(stmt)).scalar_one_or_none()
-        if not receipt:
-            raise AppError(code="RECEIPT_NOT_FOUND", message="Payment receipt not found.", status_code=404)
-        if receipt.status != "pending":
-            raise AppError(
-                code="RECEIPT_ALREADY_PROCESSED",
-                message=f"Receipt is already '{receipt.status}'.",
-                status_code=400,
-            )
+        receipt = await self._lock_pending_receipt(receipt_id)
 
         receipt.status = "rejected"
         receipt.reviewed_by_user_id = reviewer_id

@@ -62,7 +62,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: services/core-api/pyproject.toml
-      - run: pip install -e services/core-api
+      - run: pip install -e "services/core-api[dev]"
       - name: Upgrade, downgrade one step, upgrade again
         working-directory: services/core-api
         env:
@@ -71,6 +71,12 @@ jobs:
           alembic upgrade head
           alembic downgrade -1
           alembic upgrade head
+      - name: Tests that need PostgreSQL row locks
+        working-directory: services/core-api
+        env:
+          DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
+          TEST_POSTGRES_URL: postgresql+asyncpg://ci:ci@localhost:5432/ci
+        run: pytest -q tests/test_billing_fairness.py -k postgres
 
   ai-gateway:
     name: AI Gateway
