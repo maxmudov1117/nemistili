@@ -179,6 +179,31 @@ services:
     networks:
       - sprachwerk-net
 
+  # Exactly one beat instance: a second one would send every reminder twice.
+  celery-beat:
+    build:
+      context: ./services/core-api
+      dockerfile: Dockerfile
+    container_name: sprachwerk-celery-beat
+    restart: unless-stopped
+    command: >
+      celery -A app.celery_app beat
+      --loglevel=info
+      --schedule=/tmp/celerybeat-schedule
+      --pidfile=
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+      OTEL_SERVICE_NAME: sprachwerk-celery-beat
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    networks:
+      - sprachwerk-net
+
   voice-gateway:
     build:
       context: ./services/voice-gateway

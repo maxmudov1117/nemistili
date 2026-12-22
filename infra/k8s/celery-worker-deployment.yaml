@@ -40,7 +40,7 @@ spec:
           command:
             - celery
             - -A
-            - app.workers.celery_app
+            - app.celery_app
             - worker
             - --loglevel=info
             - --queues=high
@@ -120,7 +120,7 @@ spec:
           command:
             - celery
             - -A
-            - app.workers.celery_app
+            - app.celery_app
             - worker
             - --loglevel=info
             - --queues=default,low

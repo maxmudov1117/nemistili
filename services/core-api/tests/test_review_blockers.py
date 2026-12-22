@@ -43,6 +43,43 @@ async def _get_user(db: AsyncSession, user_id: str) -> User:
     return (await db.execute(select(User).where(User.id == uuid.UUID(user_id)))).scalar_one()
 
 
+def test_celery_worker_imports_tasks_and_routes_to_a_consumed_queue():
+    from app.celery_app import celery_app
+
+    celery_app.loader.import_default_modules()
+    for entry in celery_app.conf.beat_schedule.values():
+        assert entry["task"] in celery_app.tasks
+    # The worker consumes only `high,default,low`; Celery's own default is `celery`.
+    assert celery_app.conf.task_default_queue == "default"
+
+
+def test_reminder_task_runs_twice_in_one_worker_process(monkeypatch: pytest.MonkeyPatch):
+    """Each run has its own event loop, so pooled connections must not outlive it."""
+    from app.modules.notifications import tasks
+
+    calls: list[int] = []
+
+    async def fake_run(db: AsyncSession) -> dict[str, int]:
+        assert (await db.execute(select(1))).scalar_one() == 1
+        calls.append(1)
+        return {"sent": 0}
+
+    disposed: list[int] = []
+    engine = tasks.get_engine()
+    original = type(engine).dispose
+
+    async def spy(self, *args, **kwargs):
+        disposed.append(1)
+        await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(engine), "dispose", spy)
+    monkeypatch.setattr(tasks, "run_daily_streak_reminders", fake_run)
+    monkeypatch.setattr(tasks, "run_subscription_expiry_reminders", fake_run)
+    assert tasks.task_run_daily_streak_reminders() == {"sent": 0}
+    assert tasks.task_run_subscription_expiry_reminders() == {"sent": 0}
+    assert len(calls) == 2 and len(disposed) == 2
+
+
 def test_secrets_are_redacted_and_httpx_request_logs_are_off():
     from app.core.logging import JSONFormatter, configure_logging
 

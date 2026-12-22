@@ -27,6 +27,8 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
+    # Workers consume `high,default,low`; without this, tasks go to an unread `celery` queue.
+    task_default_queue="default",
     task_always_eager=settings.CELERY_TASK_ALWAYS_EAGER,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
