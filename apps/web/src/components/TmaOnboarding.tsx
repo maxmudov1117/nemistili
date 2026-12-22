@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth/context';
 import { useI18n } from '@/lib/i18n/context';
 import type { Locale } from '@/lib/i18n/types';
 import { updateMyProfile } from '@/lib/api';
+import { PRACTICE_DAYS, PRACTICE_MINUTES, type PracticeDays, type PracticeMinutes } from '@/lib/practiceSchedule';
 import { DoychoLogoMark } from './DoychoLogoMark';
 
 const ONBOARDING_KEY = 'doycha_tma_onboarded_v1';
@@ -22,14 +23,18 @@ const COPY: Record<
     levelTitle: string;
     levelSub: string;
     targetKicker: string;
+    daysKicker: string;
+    daysUnit: string;
+    daysLabels: Record<PracticeDays, string>;
     dailyKicker: string;
     minUnit: string;
     levelLabels: Record<'A2' | 'B1' | 'B2', string>;
-    paceLabels: Record<5 | 10 | 15, string>;
+    paceLabels: Record<PracticeMinutes, string>;
     doneBtn: string;
     readyTitle: string;
-    readySub: (lvl: string, min: number) => string;
+    readySub: (lvl: string, days: number, min: number) => string;
     saving: string;
+    saveError: string;
     startSpeaking: string;
     startPlacement: string;
   }
@@ -48,14 +53,18 @@ const COPY: Record<
     levelTitle: 'Daraja va kunlik reja',
     levelSub: 'Shaxsiy kalendar va AI personalar darajangizga moslashadi.',
     targetKicker: 'MAQSAD DARAJASI',
-    dailyKicker: 'KUNLIK MASHQ VAQTI',
+    daysKicker: 'HAFTADA NECHA KUN MASHQ QILASIZ?',
+    daysUnit: 'kun',
+    daysLabels: { 3: 'Yengil', 5: 'Optimal', 7: 'Har kuni' },
+    dailyKicker: 'KUNIGA NECHA DAQIQA?',
     minUnit: 'daq',
     levelLabels: { A2: 'Boshlang‘ich', B1: 'O‘rta', B2: 'Yuqori' },
     paceLabels: { 5: 'Yengil', 10: 'Optimal', 15: 'Tezkor' },
     doneBtn: 'Tayyor',
     readyTitle: 'Hammasi tayyor!',
-    readySub: (lvl, min) => `Maqsad: ${lvl} · Kuniga ${min} daqiqa mashq`,
+    readySub: (lvl, days, min) => `Maqsad: ${lvl} · Haftada ${days} kun · ${min} daqiqadan`,
     saving: 'Saqlanmoqda...',
+    saveError: 'Saqlab bo‘lmadi. Internetni tekshirib, qayta urinib ko‘ring.',
     startSpeaking: 'Gaplashishni boshlash',
     startPlacement: 'Avval daraja testini topshirish',
   },
@@ -73,14 +82,18 @@ const COPY: Record<
     levelTitle: 'Уровень и дневная цель',
     levelSub: 'Календарь и ИИ-собеседники подстроятся под ваш уровень.',
     targetKicker: 'ЦЕЛЕВОЙ УРОВЕНЬ',
-    dailyKicker: 'ВРЕМЯ В ДЕНЬ',
+    daysKicker: 'СКОЛЬКО ДНЕЙ В НЕДЕЛЮ?',
+    daysUnit: 'дн.',
+    daysLabels: { 3: 'Легко', 5: 'Оптимально', 7: 'Каждый день' },
+    dailyKicker: 'СКОЛЬКО МИНУТ В ДЕНЬ?',
     minUnit: 'мин',
     levelLabels: { A2: 'Базовый', B1: 'Средний', B2: 'Выше среднего' },
     paceLabels: { 5: 'Лёгкий', 10: 'Оптимально', 15: 'Интенсив' },
     doneBtn: 'Готово',
     readyTitle: 'Всё готово!',
-    readySub: (lvl, min) => `Цель: ${lvl} · ${min} мин в день`,
+    readySub: (lvl, days, min) => `Цель: ${lvl} · ${days} дн. в неделю · по ${min} мин`,
     saving: 'Сохранение...',
+    saveError: 'Не удалось сохранить. Проверьте интернет и попробуйте ещё раз.',
     startSpeaking: 'Начать говорить',
     startPlacement: 'Сначала пройти тест уровня',
   },
@@ -98,14 +111,18 @@ const COPY: Record<
     levelTitle: 'Niveau & Tagesziel',
     levelSub: 'Dein Lernplan und die KI-Partner passen sich an.',
     targetKicker: 'ZIELNIVEAU',
-    dailyKicker: 'TÄGLICHE ÜBUNGSZEIT',
+    daysKicker: 'WIE VIELE TAGE PRO WOCHE?',
+    daysUnit: 'Tage',
+    daysLabels: { 3: 'Locker', 5: 'Optimal', 7: 'Täglich' },
+    dailyKicker: 'WIE VIELE MINUTEN PRO TAG?',
     minUnit: 'Min.',
     levelLabels: { A2: 'Basis', B1: 'Mittelstufe', B2: 'Fortgeschritten' },
     paceLabels: { 5: 'Locker', 10: 'Optimal', 15: 'Intensiv' },
     doneBtn: 'Fertig',
     readyTitle: 'Alles bereit!',
-    readySub: (lvl, min) => `Ziel: ${lvl} · ${min} Min. täglich`,
+    readySub: (lvl, days, min) => `Ziel: ${lvl} · ${days} Tage pro Woche · je ${min} Min.`,
     saving: 'Wird gespeichert...',
+    saveError: 'Speichern fehlgeschlagen. Bitte prüfe die Verbindung und versuche es erneut.',
     startSpeaking: 'Sprechen starten',
     startPlacement: 'Zuerst Einstufungstest',
   },
@@ -121,8 +138,10 @@ export function TmaOnboarding() {
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [goal, setGoal] = useState('b1');
   const [level, setLevel] = useState<'A2' | 'B1' | 'B2'>('B1');
-  const [dailyMin, setDailyMin] = useState<5 | 10 | 15>(10);
+  const [daysPerWeek, setDaysPerWeek] = useState<PracticeDays>(5);
+  const [dailyMin, setDailyMin] = useState<PracticeMinutes>(10);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const c = COPY[locale];
 
@@ -139,24 +158,34 @@ export function TmaOnboarding() {
 
   if (!isMiniApp || !open) return null;
 
-  const finish = async (redirectTo?: string) => {
-    setSaving(true);
+  const close = (redirectTo?: string) => {
     try {
-      await updateMyProfile({ target_cefr_level: level }).catch(() => undefined);
-      await refreshUser().catch(() => undefined);
-    } finally {
-      try {
-        window.localStorage.setItem(ONBOARDING_KEY, '1');
-      } catch {
-        // ignore
-      }
-      setSaving(false);
-      setOpen(false);
-      haptic.notify('success');
-      if (redirectTo) {
-        router.push(redirectTo);
-      }
+      window.localStorage.setItem(ONBOARDING_KEY, '1');
+    } catch {
+      // ignore
     }
+    setOpen(false);
+    if (redirectTo) router.push(redirectTo);
+  };
+
+  const finish = async (redirectTo: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      await updateMyProfile({
+        target_cefr_level: level,
+        practice_days_per_week: daysPerWeek,
+        daily_practice_minutes: dailyMin,
+      });
+    } catch {
+      setError(c.saveError);
+      setSaving(false);
+      return;
+    }
+    await refreshUser().catch(() => undefined);
+    setSaving(false);
+    haptic.notify('success');
+    close(redirectTo);
   };
 
   return (
@@ -171,7 +200,7 @@ export function TmaOnboarding() {
           <button
             type="button"
             className="tma-ios-text-btn"
-            onClick={() => void finish()}
+            onClick={() => close()}
           >
             {c.skip}
           </button>
@@ -247,13 +276,35 @@ export function TmaOnboarding() {
             </div>
 
             <div className="tma-ios-section">
+              <span className="tma-ios-kicker">{c.daysKicker}</span>
+              <div className="tma-onboarding-pills">
+                {PRACTICE_DAYS.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={daysPerWeek === d ? 'is-selected' : ''}
+                    aria-pressed={daysPerWeek === d}
+                    onClick={() => {
+                      haptic.select();
+                      setDaysPerWeek(d);
+                    }}
+                  >
+                    <strong>{d} {c.daysUnit}</strong>
+                    <span>{c.daysLabels[d]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tma-ios-section">
               <span className="tma-ios-kicker">{c.dailyKicker}</span>
               <div className="tma-onboarding-pills">
-                {([5, 10, 15] as const).map((m) => (
+                {PRACTICE_MINUTES.map((m) => (
                   <button
                     key={m}
                     type="button"
                     className={dailyMin === m ? 'is-selected' : ''}
+                    aria-pressed={dailyMin === m}
                     onClick={() => {
                       haptic.select();
                       setDailyMin(m);
@@ -284,8 +335,14 @@ export function TmaOnboarding() {
             <div className="tma-onboarding-hero">
               <DoychoLogoMark size={56} inverted />
               <strong>{c.readyTitle}</strong>
-              <span>{c.readySub(level, dailyMin)}</span>
+              <span>{c.readySub(level, daysPerWeek, dailyMin)}</span>
             </div>
+
+            {error && (
+              <div className="tma-ios-alert" role="alert">
+                {error}
+              </div>
+            )}
 
             <button
               type="button"

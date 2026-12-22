@@ -19,6 +19,7 @@ import {
 import { useTelegram } from '@/lib/telegram/context';
 import { TmaIosProfile } from '@/components/TmaIosProfile';
 import { useI18n } from '@/lib/i18n/context';
+import { PRACTICE_DAYS, PRACTICE_MINUTES } from '@/lib/practiceSchedule';
 import type { Locale } from '@/lib/i18n/types';
 
 function intlLocale(locale: Locale): string {
@@ -96,6 +97,10 @@ const PROFILE_COPY: Record<
     targetLevelLabel: string;
     examDateLabel: string;
     examDateHint: string;
+    daysLabel: string;
+    minutesLabel: string;
+    scheduleDefault: string;
+    msgScheduleSaved: string;
     activePlanInline: string;
     saving: string;
     saveChanges: string;
@@ -182,6 +187,10 @@ const PROFILE_COPY: Record<
     targetLevelLabel: 'Maqsadli CEFR daraja',
     examDateLabel: 'Maqsadli imtihon sanasi',
     examDateHint: 'Telegram bot orqali imtihongacha qolgan kunlar eslatmasi yuboriladi.',
+    daysLabel: 'Haftada necha kun',
+    minutesLabel: 'Kuniga necha daqiqa',
+    scheduleDefault: 'Tanlanmagan',
+    msgScheduleSaved: 'Jadval saqlandi, haftalik reja yangilandi.',
     activePlanInline: 'Aktiv tarif:',
     saving: 'Saqlanmoqda...',
     saveChanges: 'O‘zgarishlarni saqlash',
@@ -271,6 +280,10 @@ const PROFILE_COPY: Record<
     targetLevelLabel: 'Целевой уровень CEFR',
     examDateLabel: 'Целевая дата экзамена',
     examDateHint: 'Telegram-бот будет напоминать о днях до экзамена.',
+    daysLabel: 'Дней в неделю',
+    minutesLabel: 'Минут в день',
+    scheduleDefault: 'Не выбрано',
+    msgScheduleSaved: 'Расписание сохранено, план на неделю обновлён.',
     activePlanInline: 'Активный тариф:',
     saving: 'Сохранение...',
     saveChanges: 'Сохранить изменения',
@@ -360,6 +373,10 @@ const PROFILE_COPY: Record<
     targetLevelLabel: 'Ziel-CEFR-Niveau',
     examDateLabel: 'Geplantes Prüfungsdatum',
     examDateHint: 'Der Telegram-Bot erinnert Sie an die verbleibenden Tage bis zur Prüfung.',
+    daysLabel: 'Tage pro Woche',
+    minutesLabel: 'Minuten pro Tag',
+    scheduleDefault: 'Nicht gewählt',
+    msgScheduleSaved: 'Zeitplan gespeichert, Wochenplan aktualisiert.',
     activePlanInline: 'Aktiver Tarif:',
     saving: 'Wird gespeichert...',
     saveChanges: 'Änderungen speichern',
@@ -426,6 +443,8 @@ export default function ProfilePage() {
   const [fullName, setFullName] = useState('');
   const [targetLevel, setTargetLevel] = useState<'A1' | 'A2' | 'B1' | 'B2'>('B1');
   const [targetExamDate, setTargetExamDate] = useState('');
+  const [practiceDays, setPracticeDays] = useState('');
+  const [practiceMinutes, setPracticeMinutes] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [sessions, setSessions] = useState<DeviceSession[]>([]);
@@ -486,6 +505,8 @@ export default function ProfilePage() {
       setTargetLevel(lvl);
     }
     setTargetExamDate(user.target_exam_date ? user.target_exam_date.slice(0, 10) : '');
+    setPracticeDays(user.practice_days_per_week ? String(user.practice_days_per_week) : '');
+    setPracticeMinutes(user.daily_practice_minutes ? String(user.daily_practice_minutes) : '');
   }, [user]);
 
   const loadSessions = useCallback(async () => {
@@ -527,6 +548,8 @@ export default function ProfilePage() {
         full_name: fullName.trim() || undefined,
         target_cefr_level: targetLevel,
         target_exam_date: targetExamDate || null,
+        practice_days_per_week: practiceDays ? Number(practiceDays) : undefined,
+        daily_practice_minutes: practiceMinutes ? Number(practiceMinutes) : undefined,
       });
       await refreshUser();
       setStatusMessage(c.msgProfileSaved);
@@ -598,6 +621,17 @@ export default function ProfilePage() {
             await updateMyProfile({ target_cefr_level: lvl });
             await refreshUser();
             setStatusMessage(c.msgGoalSaved(lvl));
+          } catch (err) {
+            setErrorMessage(err instanceof Error ? err.message : c.msgSaveErr);
+          }
+        }}
+        onChangeSchedule={async (change) => {
+          setStatusMessage('');
+          setErrorMessage('');
+          try {
+            await updateMyProfile(change);
+            await refreshUser();
+            setStatusMessage(c.msgScheduleSaved);
           } catch (err) {
             setErrorMessage(err instanceof Error ? err.message : c.msgSaveErr);
           }
@@ -881,6 +915,46 @@ export default function ProfilePage() {
                 onChange={(e) => setTargetExamDate(e.target.value)}
               />
               <span className="xs muted">{c.examDateHint}</span>
+            </div>
+          </div>
+
+          <div className="grid-12" style={{ gap: '1rem' }}>
+            <div className="col-6 field">
+              <label htmlFor="profile-days" className="label">
+                {c.daysLabel}
+              </label>
+              <select
+                id="profile-days"
+                className="select font-mono"
+                value={practiceDays}
+                onChange={(e) => setPracticeDays(e.target.value)}
+              >
+                {!practiceDays && <option value="">{c.scheduleDefault}</option>}
+                {PRACTICE_DAYS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="col-6 field">
+              <label htmlFor="profile-minutes" className="label">
+                {c.minutesLabel}
+              </label>
+              <select
+                id="profile-minutes"
+                className="select font-mono"
+                value={practiceMinutes}
+                onChange={(e) => setPracticeMinutes(e.target.value)}
+              >
+                {!practiceMinutes && <option value="">{c.scheduleDefault}</option>}
+                {PRACTICE_MINUTES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
