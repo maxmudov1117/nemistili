@@ -225,7 +225,8 @@ async def verify_google_id_token(id_token: str) -> dict[str, Any]:
     if not isinstance(data, dict) or not data.get("sub"):
         raise AppError(code="GOOGLE_AUTH_INVALID", message="Invalid Google ID token payload.", status_code=401)
 
-    if settings.GOOGLE_CLIENT_ID != "mock-google-client-id" and data.get("aud") != settings.GOOGLE_CLIENT_ID:
+    audience_unchecked = settings.GOOGLE_CLIENT_ID == "mock-google-client-id" and settings.APP_ENV != "production"
+    if not audience_unchecked and data.get("aud") != settings.GOOGLE_CLIENT_ID:
         raise AppError(code="GOOGLE_AUTH_AUDIENCE_MISMATCH", message="Google token audience mismatch.", status_code=401)
 
     return {

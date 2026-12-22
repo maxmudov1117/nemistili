@@ -14,6 +14,8 @@ class Settings(BaseSettings):
         env_file=(".env", "../../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        # Validation errors reach the startup log; never print configured values there.
+        hide_input_in_errors=True,
     )
 
     APP_NAME: str = "Sprachwerk Core API"
@@ -54,7 +56,7 @@ class Settings(BaseSettings):
     ESKIZ_EMAIL: str = ""
     ESKIZ_PASSWORD: str = ""
     OTP_EXPIRE_SECONDS: int = 300
-    OTP_MOCK_MODE: bool = True
+    OTP_MOCK_MODE: bool = False  # True returns the OTP code in the API response (local/test only)
 
     # Privacy & Compliance (TZ 3.1, 9.1-9.2)
     PARENTAL_CONSENT_AGE_THRESHOLD: int = 16
@@ -123,7 +125,29 @@ class Settings(BaseSettings):
                 self.CLICK_SECRET_KEY = "click-dev-secret"
             if not (self.UZUM_SECRET_KEY or "").strip():
                 self.UZUM_SECRET_KEY = "uzum-dev-secret"
+        else:
+            self._harden_production()
         return self
+
+    def _harden_production(self) -> None:
+        """Refuse to start production with publicly known or missing security settings."""
+        for name in ("PAYME_SECRET_KEY", "CLICK_SECRET_KEY", "UZUM_SECRET_KEY"):
+            # Blank means "not configured": webhooks for that provider are rejected.
+            if getattr(self, name).strip().endswith("-dev-secret"):
+                setattr(self, name, "")
+
+        problems: list[str] = []
+        if len(self.JWT_SECRET_KEY) < 32 or self.JWT_SECRET_KEY.startswith(("dev-", "change-me")):
+            problems.append("JWT_SECRET_KEY (or SECRET_KEY) must be a unique value of at least 32 characters")
+        if self.OTP_MOCK_MODE:
+            problems.append("OTP_MOCK_MODE must be false")
+        if self.TELEGRAM_BOT_TOKEN.strip() in {"", "mock-telegram-bot-token", "your-telegram-bot-token"}:
+            problems.append("TELEGRAM_BOT_TOKEN must be set")
+        for name in ("S3_ACCESS_KEY", "S3_SECRET_KEY"):
+            if getattr(self, name) in {"", "minioadmin"}:
+                problems.append(f"{name} must not be the default")
+        if problems:
+            raise ValueError("Unsafe production configuration: " + "; ".join(problems))
 
     @property
     def super_admin_email_set(self) -> set[str]:

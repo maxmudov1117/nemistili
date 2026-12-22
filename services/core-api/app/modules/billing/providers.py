@@ -14,10 +14,21 @@ class PaymentProviderAdapter(ABC):
     name: str
 
     @abstractmethod
+    def secret(self) -> str:
+        """Shared webhook secret; blank when the provider is not configured."""
+
     def compute_signature(self, raw_body: bytes) -> str:
         """Compute expected HMAC-SHA256 webhook signature."""
+        return hmac.new(self.secret().encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
 
     def verify_signature(self, raw_body: bytes, provided_signature: str | None) -> None:
+        if not self.secret().strip():
+            # HMAC with an empty key can be computed by anyone.
+            raise AppError(
+                code="WEBHOOK_NOT_CONFIGURED",
+                message=f"Webhook secret for {self.name} is not configured.",
+                status_code=503,
+            )
         if not provided_signature:
             raise AppError(
                 code="WEBHOOK_SIGNATURE_MISSING",
@@ -36,33 +47,29 @@ class PaymentProviderAdapter(ABC):
 class PaymeProvider(PaymentProviderAdapter):
     name = "payme"
 
-    def compute_signature(self, raw_body: bytes) -> str:
-        secret = get_settings().PAYME_SECRET_KEY.encode("utf-8")
-        return hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    def secret(self) -> str:
+        return get_settings().PAYME_SECRET_KEY
 
 
 class ClickProvider(PaymentProviderAdapter):
     name = "click"
 
-    def compute_signature(self, raw_body: bytes) -> str:
-        secret = get_settings().CLICK_SECRET_KEY.encode("utf-8")
-        return hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    def secret(self) -> str:
+        return get_settings().CLICK_SECRET_KEY
 
 
 class UzumProvider(PaymentProviderAdapter):
     name = "uzum"
 
-    def compute_signature(self, raw_body: bytes) -> str:
-        secret = get_settings().UZUM_SECRET_KEY.encode("utf-8")
-        return hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    def secret(self) -> str:
+        return get_settings().UZUM_SECRET_KEY
 
 
 class InternationalCardStubProvider(PaymentProviderAdapter):
     name = "card"
 
-    def compute_signature(self, raw_body: bytes) -> str:
-        secret = get_settings().JWT_SECRET_KEY.encode("utf-8")
-        return hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
+    def secret(self) -> str:
+        return get_settings().JWT_SECRET_KEY
 
 
 PROVIDER_REGISTRY: dict[str, PaymentProviderAdapter] = {

@@ -80,6 +80,47 @@ def test_reminder_task_runs_twice_in_one_worker_process(monkeypatch: pytest.Monk
     assert len(calls) == 2 and len(disposed) == 2
 
 
+def test_otp_mock_mode_is_off_by_default(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("OTP_MOCK_MODE", raising=False)
+    assert Settings(_env_file=None).OTP_MOCK_MODE is False
+
+
+def test_production_accepts_real_configuration():
+    s = Settings(_env_file=None, **PROD_SECRETS)
+    # Unconfigured payment providers are blank, never a publicly known secret.
+    assert (s.PAYME_SECRET_KEY, s.CLICK_SECRET_KEY, s.UZUM_SECRET_KEY) == ("", "", "")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("JWT_SECRET_KEY", "dev-insecure-secret-change-in-production-min-32-bytes"),
+        ("JWT_SECRET_KEY", "short"),
+        ("JWT_SECRET_KEY", "change-me-in-production-use-vault-64-bytes-random"),
+        ("OTP_MOCK_MODE", True),
+        ("TELEGRAM_BOT_TOKEN", "mock-telegram-bot-token"),
+        ("TELEGRAM_BOT_TOKEN", ""),
+        ("S3_SECRET_KEY", "minioadmin"),
+    ],
+)
+def test_production_refuses_unsafe_defaults(field: str, value: object):
+    with pytest.raises(ValidationError) as exc:
+        Settings(_env_file=None, **{**PROD_SECRETS, field: value})
+    assert field in str(exc.value)
+    # The startup error must not print the other secrets.
+    assert PROD_SECRETS["S3_ACCESS_KEY"] not in str(exc.value)
+
+
+def test_webhook_with_unconfigured_secret_is_rejected(monkeypatch: pytest.MonkeyPatch):
+    from app.modules.billing.providers import get_payment_provider
+
+    monkeypatch.setattr(get_settings(), "PAYME_SECRET_KEY", "")
+    adapter = get_payment_provider("payme")
+    with pytest.raises(AppError) as exc:
+        adapter.verify_signature(b"{}", adapter.compute_signature(b"{}"))
+    assert exc.value.code == "WEBHOOK_NOT_CONFIGURED"
+
+
 def test_secrets_are_redacted_and_httpx_request_logs_are_off():
     from app.core.logging import JSONFormatter, configure_logging
 
