@@ -103,9 +103,10 @@ export interface SprechenReplyPayload {
   level: CefrLevel;
   mode: SessionMode;
   state: ExaminerState;
-  topic: string;
   learner_text: string;
+  /** Turns before `learner_text`, oldest first. The opening examiner turn introduces the topic. */
   history: Array<{ speaker: 'examiner' | 'learner'; text: string }>;
+  locale: string;
 }
 
 export interface SprechenReplyResponse {
@@ -116,14 +117,11 @@ export interface SprechenReplyResponse {
 
 export interface SprechenEvaluatePayload {
   level: CefrLevel;
-  mode: SessionMode;
-  topic: string;
-  duration_sec: number;
+  locale: string;
   transcript: Array<{
     speaker: 'examiner' | 'learner';
     text: string;
-    t_start: number;
-    t_end: number;
+    timestamp_sec: number;
   }>;
 }
 
@@ -541,36 +539,76 @@ export async function submitSchreibenAttempt(
   };
 }
 
+type SprechenPhase = 'teil_1' | 'teil_2' | 'teil_3' | 'closing';
+
+const PHASE_BY_STATE: Record<ExaminerState, SprechenPhase> = {
+  intro: 'teil_1',
+  prep: 'teil_1',
+  speak: 'teil_2',
+  qa: 'teil_3',
+  wrap_up: 'closing',
+};
+
+const STATE_BY_PHASE: Record<SprechenPhase, ExaminerState> = {
+  teil_1: 'intro',
+  teil_2: 'speak',
+  teil_3: 'qa',
+  closing: 'wrap_up',
+};
+
+const EXAMINER_STATE_ORDER: ExaminerState[] = ['intro', 'prep', 'speak', 'qa', 'wrap_up'];
+
+/** The backend forwards only the last 12 turns to the examiner model. */
+const SPRECHEN_HISTORY_LIMIT = 12;
+
+/** Map the backend phase to a UI state; the exam never moves backwards. */
+function nextExaminerState(phase: unknown, current: ExaminerState): ExaminerState | undefined {
+  const next = STATE_BY_PHASE[String(phase) as SprechenPhase];
+  if (!next) return undefined;
+  return EXAMINER_STATE_ORDER.indexOf(next) >= EXAMINER_STATE_ORDER.indexOf(current) ? next : current;
+}
+
 export async function sendSprechenReply(payload: SprechenReplyPayload): Promise<SprechenReplyResponse> {
+  // Keep the opening turn: it is the only place the topic is stated.
+  const history =
+    payload.history.length > SPRECHEN_HISTORY_LIMIT
+      ? [payload.history[0], ...payload.history.slice(1 - SPRECHEN_HISTORY_LIMIT)]
+      : payload.history;
+
   const raw = await apiFetch<AnyObj>('/practice/sprechen/reply', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      level: payload.level,
+      mode: payload.mode,
+      phase: PHASE_BY_STATE[payload.state],
+      user_text: payload.learner_text,
+      history: history.map((turn) => ({
+        role: turn.speaker === 'learner' ? 'user' : 'examiner',
+        text: turn.text,
+      })),
+      locale: payload.locale,
+    }),
   });
 
   return {
-    examiner_reply: String(raw.examiner_reply ?? raw.reply ?? raw.text ?? ''),
-    next_state: (raw.next_state ?? raw.state) as ExaminerState | undefined,
-    feedback_hint: typeof raw.feedback_hint === 'string' ? raw.feedback_hint : undefined,
+    examiner_reply: String(raw.examiner_text_de ?? ''),
+    next_state: nextExaminerState(raw.next_phase, payload.state),
+    feedback_hint: typeof raw.hint === 'string' ? raw.hint : undefined,
   };
 }
 
 export async function evaluateSprechenSession(
   level: CefrLevel,
-  mode: SessionMode,
-  topic: string,
   transcript: TranscriptLine[],
-  durationSec: number
+  locale: string
 ): Promise<AttemptResult> {
   const payload: SprechenEvaluatePayload = {
     level,
-    mode,
-    topic,
-    duration_sec: durationSec,
+    locale,
     transcript: transcript.map((line) => ({
       speaker: line.speaker,
       text: line.textDe,
-      t_start: line.tStart,
-      t_end: line.tEnd,
+      timestamp_sec: line.tStart,
     })),
   };
 

@@ -754,12 +754,12 @@ function SprechenContent() {
         level,
         mode,
         state: examinerState,
-        topic: `${selectedTopic.title} (Goethe/telc ${selectedTopic.level})`,
         learner_text: cleaned,
-        history: updatedHistory.map((item) => ({
+        history: transcript.map((item) => ({
           speaker: item.speaker,
           text: item.textDe,
         })),
+        locale: apiLocale,
       });
 
       const replyText = reply.examiner_reply || EXAMINER_PROMPTS.qa;
@@ -936,10 +936,8 @@ function SprechenContent() {
     try {
       const result = await evaluateSprechenSession(
         level,
-        mode,
-        selectedTopic.title,
         transcript,
-        elapsedSec
+        apiLocale
       );
       router.push(`/results/${encodeURIComponent(result.id)}`);
     } catch (err) {
