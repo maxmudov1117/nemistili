@@ -539,12 +539,12 @@ function SprechenContent() {
     return () => clearInterval(id);
   }, [dailySession, dailyCallStarted]);
 
-  // Exam timer
+  // Exam timer. Turns go over HTTP, so the voice socket's state must not pause it.
   useEffect(() => {
-    if (!sessionActive || connection === 'reconnecting') return;
+    if (!sessionActive) return;
     const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(id);
-  }, [sessionActive, connection]);
+  }, [sessionActive]);
 
   const submitDailyTurn = async (rawText: string) => {
     const cleaned = rawText.trim();
