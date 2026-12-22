@@ -24,6 +24,7 @@ from app.modules.billing.quota import (
     deduct_speaking_overflow_bonus,
     get_user_quota_summary,
     is_unlimited_admin,
+    speaking_quota_message,
 )
 from app.modules.identity.models import User
 from app.modules.identity.service import IdentityService
@@ -233,11 +234,7 @@ async def handle_daily_live_websocket(
         await websocket.send_json(
             {
                 "type": "quota_exceeded",
-                "message": (
-                    "5 daqiqalik bepul Speaking sinovi tugadi. "
-                    "Davom etish uchun Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
-                    "Kuymas +60 daqiqa (25 000 so'm) paketini tanlang."
-                ),
+                "message": speaking_quota_message(quota),
             }
         )
         await websocket.close(code=4402, reason="Speaking quota exceeded")

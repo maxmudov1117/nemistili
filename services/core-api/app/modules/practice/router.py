@@ -618,10 +618,10 @@ async def reply_sprechen_endpoint(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    from app.modules.billing.quota import enforce_mock_speaking_quota
+    from app.modules.billing.quota import enforce_mock_reply_quota
 
     is_prem = await _is_user_premium(db, current_user)
-    await enforce_mock_speaking_quota(db, current_user)
+    await enforce_mock_reply_quota(db, current_user)
     return await reply_sprechen_live(
         level=body.level,
         mode=body.mode,

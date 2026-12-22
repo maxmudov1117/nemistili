@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import utcnow
 from app.core.errors import AppError
+from app.modules.analytics_events.service import AnalyticsService
 from app.modules.billing.models import Plan, Subscription, SubscriptionStatus
 from app.modules.billing.service import BillingService
 from app.modules.identity.models import User, UserRole
@@ -26,6 +27,7 @@ DEFAULT_FREEMIUM_SPEAKING_MIN = 5
 DEFAULT_FREEMIUM_WRITING = 2
 DEFAULT_FREEMIUM_PLACEMENT = 1
 DEFAULT_FREEMIUM_MOCK_SPEAKING = 1
+FREEMIUM_MOCK_REPLIES_PER_DAY = 15  # each reply is a paid AI request
 
 
 def is_unlimited_admin(user: User) -> bool:
@@ -274,16 +276,25 @@ async def deduct_speaking_overflow_bonus(
     return current_bonus - new_bonus
 
 
+def speaking_quota_message(summary: dict[str, Any]) -> str:
+    if summary["plan_tier"] in {"premium", "b2b"}:
+        return (
+            "Tarifingizdagi Speaking daqiqalari tugadi. "
+            "Davom etish uchun Kuymas +60 daqiqa (25 000 so'm) paketini oling yoki tarifingizni yangilang."
+        )
+    return (
+        "5 daqiqalik bepul Speaking sinovi tugadi. "
+        "Davom etish uchun Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
+        "Kuymas +60 daqiqa (25 000 so'm) paketini tanlang."
+    )
+
+
 async def enforce_speaking_quota(db: AsyncSession, user: User) -> dict[str, Any]:
     summary = await get_user_quota_summary(db, user)
     if not summary["is_unlimited"] and summary["speaking_total_remaining_sec"] <= 5:
         raise AppError(
             code="SPEAKING_QUOTA_EXCEEDED",
-            message=(
-                "5 daqiqalik bepul Speaking sinovi tugadi. "
-                "Davom etish uchun Standart (90 daq · 39 000 so'm), Pro (220 daq · 79 000 so'm) yoki "
-                "Kuymas +60 daqiqa (25 000 so'm) paketini tanlang."
-            ),
+            message=speaking_quota_message(summary),
             status_code=429,
         )
     return summary
@@ -317,7 +328,7 @@ async def enforce_placement_quota(db: AsyncSession, user: User) -> None:
         )
 
 
-async def enforce_mock_speaking_quota(db: AsyncSession, user: User) -> None:
+async def enforce_mock_speaking_quota(db: AsyncSession, user: User) -> dict[str, Any]:
     summary = await get_user_quota_summary(db, user)
     limit = summary["mock_speaking_limit"]
     if not summary["is_unlimited"] and limit is not None and summary["mock_speaking_used"] >= limit:
@@ -326,6 +337,26 @@ async def enforce_mock_speaking_quota(db: AsyncSession, user: User) -> None:
             message=(
                 "Bepul tarifda 1 ta Sprechen Mock imtihoni mavjud. "
                 "Cheksiz Mock imtihonlar uchun Standart (39 000 so'm) yoki Pro (79 000 so'm) tarifga o'ting."
+            ),
+            status_code=429,
+        )
+    return summary
+
+
+async def enforce_mock_reply_quota(db: AsyncSession, user: User) -> None:
+    """Free learners get a bounded number of examiner replies; grading stays available."""
+    summary = await enforce_mock_speaking_quota(db, user)
+    if summary["mock_speaking_limit"] is None:
+        return
+    used = await AnalyticsService(db).count_user_ai_requests(
+        user.id, module_code="sprechen", since=utcnow() - timedelta(days=1)
+    )
+    if used >= FREEMIUM_MOCK_REPLIES_PER_DAY:
+        raise AppError(
+            code="SPEAKING_MOCK_REPLY_LIMIT",
+            message=(
+                f"Bepul Mock imtihonda kuniga {FREEMIUM_MOCK_REPLIES_PER_DAY} ta javob berish mumkin. "
+                "Natijani ko'rish uchun sessiyani yakunlang yoki Standart / Pro tarifga o'ting."
             ),
             status_code=429,
         )
