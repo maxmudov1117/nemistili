@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useTelegram } from '@/lib/telegram/context';
 import { useI18n } from '@/lib/i18n/context';
 import type { Locale } from '@/lib/i18n/types';
+import { moduleLabel } from '@/lib/weekPlan';
+import { TmaTaskRow } from './TmaTaskRow';
 import type { DashboardData, LearningPlanData, LearningProgressData } from '@/lib/api';
 
 interface PlanCopy {
@@ -24,6 +26,7 @@ interface PlanCopy {
   minUnit: string;
   start: string;
   open: string;
+  toggle: string;
   otherTasks: (n: number) => string;
   skills: string;
   best: string;
@@ -47,6 +50,7 @@ const COPY: Record<Locale, PlanCopy> = {
     minUnit: 'daq',
     start: 'Boshlash',
     open: 'Ochish',
+    toggle: 'Bajarildi deb belgilash',
     otherTasks: (n) => `HAFTADAGI BOSHQA MASHQLAR (${n})`,
     skills: 'KO‘NIKMALAR',
     best: 'Eng yuqori',
@@ -68,6 +72,7 @@ const COPY: Record<Locale, PlanCopy> = {
     minUnit: 'мин',
     start: 'Начать',
     open: 'Открыть',
+    toggle: 'Отметить выполненным',
     otherTasks: (n) => `ДРУГИЕ ЗАДАНИЯ НЕДЕЛИ (${n})`,
     skills: 'НАВЫКИ',
     best: 'Рекорд',
@@ -89,6 +94,7 @@ const COPY: Record<Locale, PlanCopy> = {
     minUnit: 'Min.',
     start: 'Starten',
     open: 'Öffnen',
+    toggle: 'Als erledigt markieren',
     otherTasks: (n) => `WEITERE AUFGABEN DER WOCHE (${n})`,
     skills: 'FÄHIGKEITEN',
     best: 'Bestwert',
@@ -97,24 +103,6 @@ const COPY: Record<Locale, PlanCopy> = {
 
 function jsDayToMonIdx(jsDay: number): number {
   return (jsDay + 6) % 7;
-}
-
-function moduleToHref(mod: string): string {
-  const m = (mod || '').toLowerCase();
-  if (m.includes('sprechen')) return '/sprechen';
-  if (m.includes('schreiben')) return '/schreiben';
-  if (m.includes('lesen') || m.includes('hoeren') || m.includes('hören')) return '/practice';
-  if (m.includes('placement')) return '/placement';
-  return '/mock';
-}
-
-function moduleLabel(mod: string): string {
-  const m = (mod || '').toLowerCase();
-  if (m === 'sprechen') return 'Sprechen';
-  if (m === 'schreiben') return 'Schreiben';
-  if (m === 'lesen') return 'Lesen';
-  if (m === 'hoeren' || m === 'hören') return 'Hören';
-  return mod;
 }
 
 interface TmaCalendarPlanProps {
@@ -359,35 +347,15 @@ export function TmaCalendarPlan({
         ) : (
           <div className="tma-ios-group">
             {selectedDayItems.map((item) => (
-              <div key={item.id} className="tma-ios-task-row">
-                <button
-                  type="button"
-                  className={`tma-task-check${item.completed ? ' is-done' : ''}`}
-                  disabled={togglingId === item.id}
-                  onClick={() => {
-                    haptic.notify(item.completed ? 'warning' : 'success');
-                    onToggleItem(item.id);
-                  }}
-                  aria-label="Toggle"
-                >
-                  {item.completed && (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                </button>
-                <div className="tma-ios-task-body">
-                  <strong className={item.completed ? 'is-done' : ''}>{item.skill_focus}</strong>
-                  <span>{moduleLabel(item.recommended_module)} · {item.estimated_minutes} {c.minUnit}</span>
-                </div>
-                <Link
-                  href={moduleToHref(item.recommended_module)}
-                  className="tma-ios-pill-cta"
-                  onClick={() => haptic.impact('light')}
-                >
-                  {c.start}
-                </Link>
-              </div>
+              <TmaTaskRow
+                key={item.id}
+                item={item}
+                meta={`${moduleLabel(item.recommended_module)} · ${item.estimated_minutes} ${c.minUnit}`}
+                action={c.start}
+                toggleLabel={c.toggle}
+                busy={togglingId === item.id}
+                onToggle={onToggleItem}
+              />
             ))}
           </div>
         )}
@@ -400,37 +368,16 @@ export function TmaCalendarPlan({
           </div>
           <div className="tma-ios-group">
             {otherItems.map((item) => (
-              <div key={item.id} className="tma-ios-task-row">
-                <button
-                  type="button"
-                  className={`tma-task-check${item.completed ? ' is-done' : ''}`}
-                  disabled={togglingId === item.id}
-                  onClick={() => {
-                    haptic.notify(item.completed ? 'warning' : 'success');
-                    onToggleItem(item.id);
-                  }}
-                  aria-label="Toggle"
-                >
-                  {item.completed && (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                </button>
-                <div className="tma-ios-task-body">
-                  <strong className={item.completed ? 'is-done' : ''}>{item.skill_focus}</strong>
-                  <span>
-                    {c.weekdays[(item.day_of_week - 1) % 7]} · {moduleLabel(item.recommended_module)} · {item.estimated_minutes} {c.minUnit}
-                  </span>
-                </div>
-                <Link
-                  href={moduleToHref(item.recommended_module)}
-                  className="tma-ios-pill-cta is-subtle"
-                  onClick={() => haptic.impact('light')}
-                >
-                  {c.open}
-                </Link>
-              </div>
+              <TmaTaskRow
+                key={item.id}
+                item={item}
+                meta={`${c.weekdays[(item.day_of_week - 1) % 7]} · ${moduleLabel(item.recommended_module)} · ${item.estimated_minutes} ${c.minUnit}`}
+                action={c.open}
+                toggleLabel={c.toggle}
+                subtle
+                busy={togglingId === item.id}
+                onToggle={onToggleItem}
+              />
             ))}
           </div>
         </section>
