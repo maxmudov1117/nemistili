@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n/context';
+import { getPlanText } from '@/lib/i18n/planCopy';
+import { PRICING_COPY } from '@/lib/i18n/pricingCopy';
+import { FALLBACK_PLANS } from '@/lib/fallbackPlans';
 import {
   fetchCardBillingInfo,
   fetchMyReceipts,
@@ -13,83 +16,9 @@ import {
 const FALLBACK_CARD_NUMBER = '';
 const FALLBACK_CARD_HOLDER = '';
 
-const FALLBACK_PLANS: BillingPlan[] = [
-  {
-    id: 'freemium',
-    code: 'freemium',
-    name: 'Freemium',
-    price_uzs: 0,
-    billing_period: 'monthly',
-    billing_period_days: 30,
-    subtitle: 'Boshlash va platformani bepul sinash uchun',
-    speaking_minutes_limit: 5,
-    writing_checks_limit: 2,
-    daily_ai_limit: 3,
-    features: [
-      '5 daqiqa jonli AI Speaking sinovi',
-      '1 ta bepul Daraja testi (A1–B2)',
-      '2 ta Schreiben yozma AI tekshiruvi',
-      'Asosiy xatolar bo‘yicha qisqa tavsiyalar',
-    ],
-    is_active: true,
-  },
-  {
-    id: 'standart',
-    code: 'standart',
-    name: 'Standart',
-    price_uzs: 39000,
-    billing_period: 'monthly',
-    billing_period_days: 30,
-    subtitle: '1 oylik to‘liq imtihon tayyorgarligi',
-    speaking_minutes_limit: 90,
-    writing_checks_limit: 30,
-    daily_ai_limit: null,
-    features: [
-      'Barcha A1–B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
-      '90 daqiqa jonli Speaking va 30 ta Schreiben tekshiruvi',
-      'Cheksiz Lesen, Hören va Daraja testlari',
-      'Shaxsiy imtihon sanasi taymeri va tayyorgarlik rejasi',
-    ],
-    is_active: true,
-  },
-  {
-    id: 'premium-3m',
-    code: 'premium-3m',
-    name: 'Premium (3 oylik)',
-    price_uzs: 99000,
-    billing_period: 'quarterly',
-    billing_period_days: 90,
-    badge: '3 oy bittada · Chegirma',
-    regular_price_uzs: 117000,
-    subtitle: '3 oylik chegirmali paket — bittada arzonroq to‘lov',
-    speaking_minutes_limit: 240,
-    writing_checks_limit: 100,
-    daily_ai_limit: null,
-    features: [
-      '90 kun davomida jami 240 daqiqa jonli Speaking',
-      '100 ta Schreiben yozma AI tekshiruvi',
-      'Bittada to‘lov — 18 000 so‘m tejaladi (33 000 so‘m/oy)',
-      'To‘liq A1–B2 imtihon mashqlari va progress tahlili',
-    ],
-    is_active: true,
-  },
-];
-
-function formatDateUz(iso?: string | null): string {
-  if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleDateString('uz-UZ', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  } catch {
-    return iso.slice(0, 10);
-  }
-}
-
 export default function PricingPage() {
-  const { t, formatCurrencyUZS } = useI18n();
+  const { t, locale, formatCurrencyUZS, formatDate } = useI18n();
+  const copy = PRICING_COPY[locale];
 
   const [cardNumber, setCardNumber] = useState(FALLBACK_CARD_NUMBER);
   const [cardHolder, setCardHolder] = useState(FALLBACK_CARD_HOLDER);
@@ -162,7 +91,7 @@ export default function PricingPage() {
     e.preventDefault();
     if (!selectedPlan || selectedPlan.price_uzs <= 0) return;
     if (!receiptFile) {
-      setUploadError('Iltimos, to‘lov cheki rasmini yoki PDF faylini tanlang.');
+      setUploadError(copy.needFile);
       return;
     }
 
@@ -178,7 +107,7 @@ export default function PricingPage() {
       setUploadError(
         err instanceof Error
           ? err.message
-          : 'Chekni yuklashda xatolik yuz berdi. Qaytadan urinib ko‘ring.'
+          : copy.failed
       );
     } finally {
       setUploading(false);
@@ -207,7 +136,7 @@ export default function PricingPage() {
             {t.pricing.kicker}
           </span>
           <strong style={{ fontSize: '1.05rem', fontWeight: 800 }}>
-            3 oylik Premium paketida bittada arzonroq to‘lov va cheksiz AI mashqlar
+            {copy.promo}
           </strong>
         </div>
         <span
@@ -219,20 +148,22 @@ export default function PricingPage() {
             fontWeight: 700,
           }}
         >
-          Uzcard / Humo / Payme / Click
+          Uzcard / Humo
         </span>
       </div>
 
       <header className="stack-xs" style={{ textAlign: 'center', alignItems: 'center' }}>
         <h1 className="display-title">{t.pricing.title}</h1>
         <p className="small muted" style={{ maxWidth: '58ch' }}>
-          Tarifni tanlang, ko‘rsatilgan kartaga o‘tkazma qiling va chekni yuklang — tarif
-          tasdiqlangach avtomatik faollashadi.
+          {copy.intro}
+        </p>
+        <p className="xs muted" style={{ maxWidth: '58ch' }}>
+          {copy.renewal}
         </p>
       </header>
 
       {/* Vibrant 3-Card Plan Selector (Exact DB prices, Zero Mismatch) */}
-      <section aria-label="Tariflar">
+      <section aria-label={copy.plans}>
         {loadingInfo ? (
           <div className="sw-bento-grid-3">
             {[1, 2, 3].map((n) => (
@@ -249,6 +180,7 @@ export default function PricingPage() {
                 plan.billing_period === 'quarterly' || (plan.billing_period_days ?? 30) >= 85;
               const isVip = isQuarterly || plan.code.toLowerCase().includes('premium');
               const isFree = plan.price_uzs === 0;
+              const text = getPlanText(plan, locale, formatCurrencyUZS);
 
               return (
                 <article
@@ -286,9 +218,9 @@ export default function PricingPage() {
                           textTransform: 'uppercase',
                         }}
                       >
-                        {plan.name}
+                        {text.name}
                       </span>
-                      {plan.badge && (
+                      {text.badge && (
                         <span
                           className="tag font-mono"
                           style={
@@ -301,7 +233,7 @@ export default function PricingPage() {
                               : undefined
                           }
                         >
-                          {plan.badge}
+                          {text.badge}
                         </span>
                       )}
                     </div>
@@ -324,16 +256,12 @@ export default function PricingPage() {
                     </div>
 
                     <span className="xs" style={{ color: isVip ? '#CBD5E1' : 'var(--ink-muted)' }}>
-                      {isFree
-                        ? 'Bepul · muddatsiz'
-                        : isQuarterly
-                          ? '3 oylik paket (90 kun)'
-                          : `1 oylik obuna ${t.pricing.perMonth}`}
+                      {text.cadence}
                     </span>
 
-                    {plan.subtitle && (
+                    {text.subtitle && (
                       <p className="small" style={{ color: isVip ? '#E2E8F0' : 'var(--ink-muted)' }}>
-                        {plan.subtitle}
+                        {text.subtitle}
                       </p>
                     )}
 
@@ -344,17 +272,7 @@ export default function PricingPage() {
                         borderTop: `1px solid ${isVip ? 'rgba(148, 163, 184, 0.2)' : 'var(--rule)'}`,
                       }}
                     >
-                      {(plan.features && plan.features.length > 0
-                        ? plan.features
-                        : [
-                            plan.speaking_minutes_limit != null
-                              ? `${plan.speaking_minutes_limit} daq / oy Sprechen`
-                              : 'Cheksiz Sprechen mashqlari',
-                            plan.writing_checks_limit != null
-                              ? `${plan.writing_checks_limit}× yozma AI tekshiruv`
-                              : 'To‘liq Schreiben tekshiruv',
-                          ]
-                      ).map((feat) => (
+                      {text.features.map((feat) => (
                         <span
                           key={feat}
                           className="small"
@@ -398,7 +316,7 @@ export default function PricingPage() {
                       setUploadError('');
                     }}
                   >
-                    {isSelected ? '✓ Tanlandi' : t.pricing.selectPlan}
+                    {isSelected ? `✓ ${copy.selected}` : t.pricing.selectPlan}
                   </button>
                 </article>
               );
@@ -412,9 +330,9 @@ export default function PricingPage() {
         <section className="panel stack-md" aria-labelledby="card-payment-heading">
           <div className="row-between rule-b" style={{ paddingBottom: '0.75rem' }}>
             <div className="stack-xs">
-              <span className="kicker kicker-accent">KARTADAN KARTAGA TO‘LOV (UZCARD / HUMO)</span>
+              <span className="kicker kicker-accent">{copy.cardKicker}</span>
               <h2 id="card-payment-heading" className="section-heading">
-                {selectedPlan.name} — {formatCurrencyUZS(selectedPlan.price_uzs)}
+                {getPlanText(selectedPlan, locale, formatCurrencyUZS).name} — {formatCurrencyUZS(selectedPlan.price_uzs)}
               </h2>
             </div>
             <span className="tag tag-dark font-mono">{selectedPlan.code.toUpperCase()}</span>
@@ -432,7 +350,7 @@ export default function PricingPage() {
               }}
             >
               <div className="stack-xs">
-                <span className="kicker">KARTA RAQAMI</span>
+                <span className="kicker">{copy.cardNumber}</span>
                 <div className="row-between" style={{ gap: '0.5rem' }}>
                   <span
                     className="font-mono"
@@ -445,20 +363,20 @@ export default function PricingPage() {
                     className="btn btn-outline btn-sm"
                     onClick={() => void handleCopyCard()}
                   >
-                    {copiedCard ? 'Nusxalandi' : 'Nusxalash'}
+                    {copiedCard ? copy.copied : copy.copy}
                   </button>
                 </div>
               </div>
 
               <div className="stack-xs rule-t" style={{ paddingTop: '0.75rem' }}>
-                <span className="kicker">KARTA EGASI</span>
+                <span className="kicker">{copy.cardHolder}</span>
                 <span className="font-mono" style={{ fontWeight: 600 }}>
                   {cardHolder}
                 </span>
               </div>
 
               <div className="stack-xs rule-t" style={{ paddingTop: '0.75rem' }}>
-                <span className="kicker">TO‘LOV SUMMASI</span>
+                <span className="kicker">{copy.amount}</span>
                 <span
                   className="font-mono"
                   style={{ fontSize: '1.125rem', fontWeight: 600, color: 'var(--accent)' }}
@@ -468,8 +386,7 @@ export default function PricingPage() {
               </div>
 
               <p className="xs muted">
-                Payme, Click, Uzum Bank yoki istalgan bank ilovasi orqali o‘tkazma qiling va chek
-                skrinshotini o‘ng tomondagi formaga yuklang.
+                {copy.howToPay}
               </p>
             </div>
 
@@ -482,24 +399,23 @@ export default function PricingPage() {
                   role="status"
                   aria-live="polite"
                 >
-                  <span className="tag tag-dark font-mono">CHEK YUBORILDI</span>
+                  <span className="tag tag-dark font-mono">{copy.sent}</span>
                   <p className="small" style={{ fontWeight: 500 }}>
-                    Chekingiz qabul qilindi va admin Telegram botiga yuborildi. Tasdiqlangach
-                    tarifingiz avtomatik faollashadi.
+                    {copy.sentBody}
                   </p>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
                     onClick={() => setUploadSuccess(false)}
                   >
-                    Yana chek yuklash
+                    {copy.another}
                   </button>
                 </div>
               ) : (
                 <form onSubmit={handleUploadReceipt} className="stack-md">
                   <div className="field">
                     <label htmlFor="receipt-file" className="label">
-                      To‘lov cheki (Rasm yoki PDF)
+                      {copy.file}
                     </label>
                     <input
                       id="receipt-file"
@@ -511,14 +427,14 @@ export default function PricingPage() {
                     />
                     {receiptFile && (
                       <span className="xs muted font-mono">
-                        Tanlangan fayl: {receiptFile.name} ({Math.round(receiptFile.size / 1024)} KB)
+                        {copy.chosen}: {receiptFile.name} ({Math.round(receiptFile.size / 1024)} KB)
                       </span>
                     )}
                   </div>
 
                   <div className="field">
                     <label htmlFor="receipt-note" className="label">
-                      Ixtiyoriy izoh
+                      {copy.note}
                     </label>
                     <input
                       id="receipt-note"
@@ -526,7 +442,7 @@ export default function PricingPage() {
                       className="input"
                       value={receiptNote}
                       onChange={(e) => setReceiptNote(e.target.value)}
-                      placeholder="Masalan: Click orqali soat 14:25 da o‘tkazildi"
+                      placeholder={copy.notePh}
                     />
                   </div>
 
@@ -538,10 +454,10 @@ export default function PricingPage() {
 
                   <div className="row-between rule-t" style={{ paddingTop: '0.75rem' }}>
                     <span className="xs muted">
-                      O‘rtacha tasdiqlash vaqti: 5–15 daqiqa.
+                      {copy.review}
                     </span>
                     <button type="submit" className="btn btn-primary" disabled={uploading}>
-                      {uploading ? 'Yuklanmoqda...' : 'Chekni yuborish'}
+                      {uploading ? copy.uploading : copy.submit}
                     </button>
                   </div>
                 </form>
@@ -555,7 +471,7 @@ export default function PricingPage() {
       <section className="stack-sm" aria-labelledby="my-receipts-heading">
         <div className="row-between">
           <h2 id="my-receipts-heading" className="section-heading">
-            Mening to‘lov cheklarim
+            {copy.mine}
           </h2>
           <button
             type="button"
@@ -563,7 +479,7 @@ export default function PricingPage() {
             onClick={() => void loadMyReceipts()}
             disabled={receiptsLoading}
           >
-            Yangilash
+            {copy.refresh}
           </button>
         </div>
 
@@ -571,32 +487,32 @@ export default function PricingPage() {
           <div className="skeleton" style={{ height: '90px', width: '100%' }} />
         ) : myReceipts.length === 0 ? (
           <div className="panel">
-            <p className="small muted">Hozircha yuborilgan to‘lov cheklaringiz yo‘q.</p>
+            <p className="small muted">{copy.none}</p>
           </div>
         ) : (
           <div className="table-wrap table-wrap-cards surface rule-all">
             <table className="swiss-table swiss-table-cards">
               <thead>
                 <tr>
-                  <th>Sana</th>
-                  <th>Tarif</th>
-                  <th>Summa</th>
-                  <th>Izoh</th>
-                  <th>Holat</th>
+                  <th>{copy.date}</th>
+                  <th>{copy.plan}</th>
+                  <th>{copy.sum}</th>
+                  <th>{copy.comment}</th>
+                  <th>{copy.status}</th>
                 </tr>
               </thead>
               <tbody>
                 {myReceipts.map((rec) => (
                   <tr key={rec.id}>
-                    <td data-label="Sana" className="font-mono xs">{formatDateUz(rec.created_at)}</td>
-                    <td data-label="Tarif" style={{ fontWeight: 500 }}>
+                    <td data-label={copy.date} className="font-mono xs">{rec.created_at ? formatDate(rec.created_at) : '—'}</td>
+                    <td data-label={copy.plan} style={{ fontWeight: 500 }}>
                       {rec.plan_name || rec.plan_code || rec.plan_id}
                     </td>
-                    <td data-label="Summa" className="font-mono small">{formatCurrencyUZS(rec.amount_uzs)}</td>
-                    <td data-label="Izoh" className="xs muted td-stack">
+                    <td data-label={copy.sum} className="font-mono small">{formatCurrencyUZS(rec.amount_uzs)}</td>
+                    <td data-label={copy.comment} className="xs muted td-stack">
                       {rec.admin_note ? `Admin: ${rec.admin_note}` : rec.note || '—'}
                     </td>
-                    <td data-label="Holat">
+                    <td data-label={copy.status}>
                       <span
                         className={`tag font-mono ${
                           rec.status === 'approved'
@@ -607,10 +523,10 @@ export default function PricingPage() {
                         }`}
                       >
                         {rec.status === 'pending'
-                          ? 'Kutilmoqda'
+                          ? copy.pending
                           : rec.status === 'approved'
-                            ? 'Tasdiqlandi'
-                            : 'Rad etildi'}
+                            ? copy.approved
+                            : copy.rejected}
                       </span>
                     </td>
                   </tr>

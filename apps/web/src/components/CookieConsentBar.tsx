@@ -38,10 +38,22 @@ export function CookieConsentBar() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    const existing = getCookieConsent();
-    if (existing === null) {
+    if (getCookieConsent() !== null) return;
+    // Appear after the first scroll (or a pause), so the main button is not covered on arrival.
+    const show = () => {
       setVisible(true);
-    }
+      window.removeEventListener('scroll', onScroll);
+      window.clearTimeout(timer);
+    };
+    const onScroll = () => {
+      if (window.scrollY > 160) show();
+    };
+    const timer = window.setTimeout(show, 12_000);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.clearTimeout(timer);
+    };
   }, []);
 
   if (!visible) return null;

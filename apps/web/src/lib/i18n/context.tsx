@@ -60,8 +60,9 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       setLocale,
       t: DICTIONARIES[locale],
       formatNumber: (v: number) => new Intl.NumberFormat(intlLocale).format(v),
+      // Not Intl: Node and browsers group Uzbek numbers differently, which breaks hydration.
       formatCurrencyUZS: (v: number) =>
-        `${new Intl.NumberFormat(intlLocale).format(v)} UZS`,
+        `${String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, locale === 'de' ? '.' : '\u00A0')}\u00A0UZS`,
       formatDate: (iso: string) => {
         const d = new Date(iso);
         if (Number.isNaN(d.getTime())) return iso;
