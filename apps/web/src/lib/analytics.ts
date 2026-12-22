@@ -13,8 +13,8 @@ export type AnalyticsEventName =
   | 'pricing_view'
   | 'plan_select'
   | 'lang_switch'
-  | 'lead_telegram_click'
-  | 'b2b_form_submit';
+  | 'mini_test_start'
+  | 'mini_test_complete';
 
 export type CookieConsentStatus = 'accepted' | 'declined' | null;
 
@@ -34,7 +34,9 @@ export interface AnalyticsPayload {
 
 declare global {
   interface Window {
-    dataLayer?: Array<Record<string, unknown>>;
+    dataLayer?: unknown[];
+    gtag?: (...args: unknown[]) => void;
+    ym?: ((...args: unknown[]) => void) & { a?: unknown[]; l?: number };
   }
 }
 
@@ -98,12 +100,68 @@ function getUtmParams(): Partial<Record<(typeof UTM_KEYS)[number], string>> {
   return result;
 }
 
+const GA_ID = (process.env.NEXT_PUBLIC_GA_ID || '').trim();
+const YM_ID = Number(process.env.NEXT_PUBLIC_YM_ID || 0);
+let analyticsReady = false;
+
+function appendScript(src: string): void {
+  const el = document.createElement('script');
+  el.async = true;
+  el.src = src;
+  document.head.appendChild(el);
+}
+
+/** Address without query or hash: they can carry login tokens, which must never leave the site. */
+function cleanUrl(): string {
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+/** Load Google Analytics and Yandex Metrica, only after consent and only when IDs are configured. */
+export function initAnalytics(): void {
+  if (typeof window === 'undefined' || analyticsReady || !hasAnalyticsConsent()) return;
+  analyticsReady = true;
+
+  if (GA_ID) {
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function gtag() {
+      // gtag.js expects the `arguments` object itself, not an array.
+      // eslint-disable-next-line prefer-rest-params
+      window.dataLayer?.push(arguments);
+    };
+    window.gtag('js', new Date());
+    window.gtag('config', GA_ID, { send_page_view: false, page_location: cleanUrl() });
+    appendScript(`https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_ID)}`);
+  }
+
+  if (YM_ID) {
+    const queue: NonNullable<Window['ym']> = (...args: unknown[]) => {
+      (queue.a = queue.a || []).push(args);
+    };
+    queue.l = Date.now();
+    window.ym = queue;
+    window.ym(YM_ID, 'init', { defer: true, clickmap: false, trackLinks: false, webvisor: false });
+    appendScript('https://mc.yandex.ru/metrika/tag.js');
+  }
+}
+
+function sendToProviders(payload: AnalyticsPayload): void {
+  const params = { ...payload.utm, ...payload.params, ui_locale: payload.locale };
+  if (GA_ID) {
+    window.gtag?.('event', payload.event, { ...params, page_location: cleanUrl() });
+  }
+  if (YM_ID) {
+    if (payload.event === 'page_view') window.ym?.(YM_ID, 'hit', cleanUrl(), { params });
+    else window.ym?.(YM_ID, 'reachGoal', payload.event, params);
+  }
+}
+
 export function trackEvent(
   name: AnalyticsEventName,
   params?: Record<string, string | number | boolean | undefined>
 ): void {
   if (typeof window === 'undefined') return;
   if (!hasAnalyticsConsent()) return;
+  initAnalytics();
 
   const payload: AnalyticsPayload = {
     event: name,
@@ -115,16 +173,7 @@ export function trackEvent(
     params,
   };
 
-  if (Array.isArray(window.dataLayer)) {
-    window.dataLayer.push({
-      event: payload.event,
-      locale: payload.locale,
-      device: payload.device,
-      path: payload.path,
-      ...payload.utm,
-      ...payload.params,
-    });
-  }
+  sendToProviders(payload);
 
   window.dispatchEvent(new CustomEvent('sprachwerk:analytics', { detail: payload }));
 

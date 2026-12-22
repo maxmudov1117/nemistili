@@ -13,6 +13,10 @@ import { CookieConsentBar } from '@/components/CookieConsentBar';
 import { RouteGuard } from '@/components/RouteGuard';
 import { TmaBottomNav } from '@/components/TmaBottomNav';
 import { TmaOnboarding } from '@/components/TmaOnboarding';
+import { SITE_DESCRIPTION, SITE_TITLE, SITE_URL } from '@/lib/site';
+
+/** Runs before first paint: returning users and Telegram Mini App launches skip the landing. */
+const SESSION_FLAG_SCRIPT = `try{if(localStorage.getItem('sprachwerk_access_token')||localStorage.getItem('sprachwerk_refresh_token')||location.hash.indexOf('tgWebAppData=')>-1||sessionStorage.getItem('__telegram__initParams'))document.documentElement.dataset.session='1'}catch(e){}`;
 
 const inter = Inter({
   subsets: ['latin', 'latin-ext', 'cyrillic'],
@@ -36,9 +40,18 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'doycha — AI bilan nemis tili (Goethe / telc / CEFR A1–B2)',
-  description:
-    'Goethe, telc va CEFR A1–B2 formati bo‘yicha jonli AI-Sprechen, Schreiben baholash mezonlari, Lesen va Hören sinovlari. O‘zbekiston mobil tarmoqlari uchun PWA.',
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    type: 'website',
+    siteName: 'doycha',
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    url: '/',
+    locale: 'uz_UZ',
+  },
+  twitter: { card: 'summary_large_image' },
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
@@ -62,8 +75,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="uz-Latn"
       className={`${inter.variable} ${outfit.variable} ${ibmPlexMono.variable}`}
+      suppressHydrationWarning
     >
       <body>
+        <script dangerouslySetInnerHTML={{ __html: SESSION_FLAG_SCRIPT }} />
         <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
         <TelegramProvider>
           <ThemeProvider>

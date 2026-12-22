@@ -97,7 +97,7 @@ export function Footer() {
               {locale === 'ru' ? 'Оплата и платформа' : locale === 'de' ? 'Zahlung & Plattform' : 'To‘lov va platforma'}
             </span>
             <div className="row-wrap" style={{ gap: '0.4rem' }}>
-              {['Uzcard', 'Humo', 'Payme', 'Click'].map((provider) => (
+              {['Uzcard', 'Humo'].map((provider) => (
                 <span
                   key={provider}
                   className="font-mono"

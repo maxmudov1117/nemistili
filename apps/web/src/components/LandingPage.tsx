@@ -3,76 +3,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n/context';
-import { LANDING_COPY, type AudienceTabContent, type HeroPersona } from '@/lib/i18n/landingCopy';
+import { LANDING_COPY, type HeroPersona } from '@/lib/i18n/landingCopy';
+import { getPlanText } from '@/lib/i18n/planCopy';
 import { trackEvent } from '@/lib/analytics';
 import { fetchPublicPlans, type BillingPlan } from '@/lib/api';
 import { playGermanAudio, stopGermanAudio } from '@/lib/germanTts';
 import { AcousticWaveform } from './AcousticWaveform';
 import { CefrScaleBar } from './CefrScaleBar';
 import { PersonaAvatar } from './PersonaAvatar';
-import { ScrollStory } from './ScrollStory';
+import { MiniTest } from './MiniTest';
+import { FALLBACK_PLANS } from '@/lib/fallbackPlans';
 
 const DEMO_TOTAL_SECONDS = 130; // 02:10
-
-const FALLBACK_LANDING_PLANS: BillingPlan[] = [
-  {
-    id: 'freemium',
-    code: 'freemium',
-    name: 'Freemium',
-    price_uzs: 0,
-    billing_period: 'monthly',
-    billing_period_days: 30,
-    subtitle: 'Boshlash va platformani bepul sinash uchun',
-    speaking_minutes_limit: 5,
-    writing_checks_limit: 2,
-    daily_ai_limit: 3,
-    features: [
-      '5 daqiqa jonli AI Speaking sinovi',
-      '1 ta bepul Daraja testi (A1–B2)',
-      '2 ta Schreiben yozma AI tekshiruvi',
-      'Asosiy xatolar bo‘yicha qisqa tavsiyalar',
-    ],
-    is_active: true,
-  },
-  {
-    id: 'standart',
-    code: 'standart',
-    name: 'Standart',
-    price_uzs: 39000,
-    billing_period: 'monthly',
-    billing_period_days: 30,
-    subtitle: '1 oylik to‘liq imtihon tayyorgarligi',
-    speaking_minutes_limit: 90,
-    writing_checks_limit: 30,
-    features: [
-      'Barcha A1–B2 modullar (Sprechen, Schreiben, Lesen, Hören)',
-      '90 daqiqa jonli Speaking va 30 ta Schreiben tekshiruvi',
-      'Cheksiz Lesen, Hören va Daraja testlari',
-      'Shaxsiy imtihon sanasi taymeri va tayyorgarlik rejasi',
-    ],
-    is_active: true,
-  },
-  {
-    id: 'premium-3m',
-    code: 'premium-3m',
-    name: 'Premium (3 oylik)',
-    price_uzs: 99000,
-    billing_period: 'quarterly',
-    billing_period_days: 90,
-    badge: '3 oy bittada · Chegirma',
-    regular_price_uzs: 117000,
-    subtitle: '3 oylik chegirmali paket — bittada arzonroq to‘lov',
-    speaking_minutes_limit: 240,
-    writing_checks_limit: 100,
-    features: [
-      '90 kun davomida jami 240 daqiqa jonli Speaking',
-      '100 ta Schreiben yozma AI tekshiruvi',
-      'Bittada to‘lov — 18 000 so‘m tejaladi (33 000 so‘m/oy)',
-      'To‘liq A1–B2 imtihon mashqlari va progress tahlili',
-    ],
-    is_active: true,
-  },
-];
 
 function formatMmSs(totalSec: number): string {
   const clamped = Math.max(0, Math.floor(totalSec));
@@ -86,7 +28,7 @@ export function LandingPage() {
   const copy = LANDING_COPY[locale];
 
   // Live plans from backend DB (single source of truth with Admin Panel & /pricing)
-  const [livePlans, setLivePlans] = useState<BillingPlan[]>(FALLBACK_LANDING_PLANS);
+  const [livePlans, setLivePlans] = useState<BillingPlan[]>(FALLBACK_PLANS);
 
   useEffect(() => {
     let active = true;
@@ -123,9 +65,6 @@ export function LandingPage() {
   // Exam formats B1/B2 tab
   const [formatLevel, setFormatLevel] = useState<'B1' | 'B2'>('B1');
 
-  // Audience 4-tab switcher
-  const [audienceTab, setAudienceTab] = useState<AudienceTabContent['id']>('students');
-
   // Mobile progressive disclosure accordions (desktop always expanded)
   const [formatsOpenMobile, setFormatsOpenMobile] = useState(false);
   const [methodologyOpenMobile, setMethodologyOpenMobile] = useState(false);
@@ -150,10 +89,8 @@ export function LandingPage() {
 
     if (/(migrant|visa|work|adult|beruf|ish)/.test(signal)) {
       setHeroPersona('migrant');
-      setAudienceTab('adults');
     } else {
       setHeroPersona('teen');
-      setAudienceTab('students');
     }
 
     const syncHash = () => {
@@ -168,11 +105,6 @@ export function LandingPage() {
 
   const handleSelectPersona = (persona: HeroPersona) => {
     setHeroPersona(persona);
-    if (persona === 'migrant') {
-      setAudienceTab('adults');
-    } else {
-      setAudienceTab('students');
-    }
     trackEvent('cta_click', { location: 'persona_switch', persona });
 
     if (typeof window !== 'undefined') {
@@ -188,6 +120,8 @@ export function LandingPage() {
 
   // Analytics: page_view + scroll_25 / 50 / 75 / 100
   useEffect(() => {
+    // Hidden behind the skeleton for returning users; that is not a landing visit.
+    if (document.documentElement.dataset.session) return;
     trackEvent('page_view', { page: 'landing' });
 
     const firedDepths = new Set<number>();
@@ -208,20 +142,21 @@ export function LandingPage() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Sticky Mobile CTA observer (show after scrolling past Hero)
+  // Sticky mobile CTA leads to the mini-test: hide it while the hero or the test is on screen
   useEffect(() => {
-    const heroEl = heroRef.current;
-    if (!heroEl || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) {
-          setShowStickyCta(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
-        }
-      },
-      { threshold: 0 }
+    const targets = [heroRef.current, document.getElementById('mini-test')].filter(
+      (el): el is HTMLElement => el !== null
     );
-    observer.observe(heroEl);
+    if (targets.length === 0 || typeof IntersectionObserver === 'undefined') return;
+    const onScreen = new Set<Element>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) onScreen.add(entry.target);
+        else onScreen.delete(entry.target);
+      }
+      setShowStickyCta(onScreen.size === 0);
+    });
+    targets.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, []);
 
@@ -305,7 +240,7 @@ export function LandingPage() {
 
     setDemoPlaying(true);
     const fullSampleDe = copy.demo.quotes.map((q) => q.originalDe).join(' ');
-    speakGermanSample(fullSampleDe);
+    speakGermanSample(fullSampleDe, () => setDemoPlaying(false));
   };
 
   const handleSelectQuote = (quoteId: string, startSec: number, originalDe: string) => {
@@ -343,36 +278,13 @@ export function LandingPage() {
     });
   };
 
-  // Keep ONLY individual learner tabs (no parents, no schools/B2B)
-  const learnerAudienceTabs = useMemo(
-    () => copy.audience.tabs.filter((tab) => tab.id !== 'parents' && tab.id !== 'b2b'),
-    [copy.audience.tabs]
-  );
-
-  const activeAudience = useMemo(
-    () => learnerAudienceTabs.find((tab) => tab.id === audienceTab) ?? learnerAudienceTabs[0],
-    [learnerAudienceTabs, audienceTab]
-  );
-
-  // Filter out parent / school / B2B FAQ items
-  const learnerFaqItems = useMemo(
-    () =>
-      copy.faq.items.filter(
-        (item) =>
-          !/(ota-ona|farzand|maktab|markaz|b2b|родител|школ|учебн|центр|eltern|schul|kurszentrum)/i.test(
-            `${item.question} ${item.answer}`
-          )
-      ),
-    [copy.faq.items]
-  );
-
   // schema.org FAQPage JSON-LD (Ilova B)
   const faqJsonLd = useMemo(
     () =>
       JSON.stringify({
         '@context': 'https://schema.org',
         '@type': 'FAQPage',
-        mainEntity: learnerFaqItems.map((item) => ({
+        mainEntity: copy.faq.items.map((item) => ({
           '@type': 'Question',
           name: item.question,
           acceptedAnswer: {
@@ -381,7 +293,7 @@ export function LandingPage() {
           },
         })),
       }),
-    [learnerFaqItems]
+    [copy.faq.items]
   );
 
   const examRows = formatLevel === 'B1' ? copy.formats.b1Rows : copy.formats.b2Rows;
@@ -431,22 +343,21 @@ export function LandingPage() {
             </p>
 
             <div className="row-wrap">
-              <Link
-                href="/auth?next=/placement"
+              <a
+                href="#mini-test"
                 className="btn btn-primary"
                 onClick={() =>
                   trackEvent('cta_click', { location: 'hero_primary', persona: heroPersona })
                 }
               >
                 {activeHero.ctaPrimary}
-              </Link>
+              </a>
               <a
-                href={heroPersona === 'parent' ? '#audience' : '#demo'}
+                href="#demo"
                 className="btn btn-outline"
-                onClick={() => {
-                  if (heroPersona === 'parent') setAudienceTab('parents');
-                  trackEvent('cta_click', { location: 'hero_secondary', persona: heroPersona });
-                }}
+                onClick={() =>
+                  trackEvent('cta_click', { location: 'hero_secondary', persona: heroPersona })
+                }
               >
                 {activeHero.ctaSecondary}
               </a>
@@ -561,6 +472,8 @@ export function LandingPage() {
           </div>
         </div>
       </section>
+
+      <MiniTest />
 
       {/* 2. INTERAKTIV DEMO v1 (#6 & TZ 4.2) */}
       <section
@@ -761,125 +674,29 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 3a. MUAMMO (#4) — Core Section 1 */}
+      {/* 3. HOW IT WORKS */}
       <section
-        aria-labelledby="problem-heading"
-        className="container rule-b"
+        id="how-it-works"
+        aria-labelledby="how-heading"
+        className="container rule-b anchor-target"
         style={{ paddingBlock: '3rem' }}
       >
-        <div className="grid-12">
-          <div className="col-5 stack-sm landing-col-pad">
-            <span className="kicker kicker-accent">{copy.problem.kicker}</span>
-            <h2 id="problem-heading" className="display-title">
-              {copy.problem.heading}
-            </h2>
-            <p className="small muted" style={{ maxWidth: '42ch' }}>
-              {copy.problem.lead}
-            </p>
-          </div>
-
-          <div className="col-7">
-            <ol className="problem-list">
-              {copy.problem.items.map((item) => (
-                <li key={item.num} className="problem-row">
-                  <span className="font-mono small" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                    {item.num}
-                  </span>
-                  <div className="stack-xs">
-                    <h3 style={{ fontSize: '1.0625rem', fontWeight: 600, lineHeight: 1.3 }}>
-                      {item.title}
-                    </h3>
-                    <p className="small muted">{item.detail}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </div>
-      </section>
-
-      {/* 3b. QANDAY ISHLAYDI (#5) — Core Section 2 (ScrollStory) */}
-      <div id="how-it-works" className="container anchor-target">
-        <ScrollStory />
-      </div>
-
-      {/* 3c. KIMLAR UCHUN (#9 — Core Section 3: 4 Tabs including Parents & B2B with Demo Form) */}
-      <section
-        id="audience"
-        aria-labelledby="audience-heading"
-        className="container rule-b anchor-target"
-        style={{ paddingBlock: '3.25rem' }}
-      >
-        <div className="grid-12" style={{ paddingBottom: '1.5rem' }}>
-          <div className="col-7 stack-xs">
-            <span className="kicker kicker-accent">{copy.audience.kicker}</span>
-            <h2 id="audience-heading" className="display-title">
-              {copy.audience.heading}
+        <div className="stack-md">
+          <div className="stack-xs">
+            <span className="kicker kicker-accent">{copy.how.kicker}</span>
+            <h2 id="how-heading" className="display-title">
+              {copy.how.heading}
             </h2>
           </div>
-          <div className="col-5" style={{ alignSelf: 'end', paddingTop: '0.5rem' }}>
-            <p className="small muted">{copy.audience.subtitle}</p>
-          </div>
-        </div>
-
-        <div className="tabs-bar" role="tablist" aria-label={copy.audience.heading}>
-          {learnerAudienceTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`tab-audience-${tab.id}`}
-              aria-selected={audienceTab === tab.id}
-              aria-controls="panel-audience"
-              className="tab-btn"
-              onClick={() => setAudienceTab(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div
-          id="panel-audience"
-          role="tabpanel"
-          aria-labelledby={`tab-audience-${activeAudience.id}`}
-          className="panel"
-          style={{ borderTop: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 }}
-        >
-          <div className="grid-12" style={{ gap: '1.5rem' }}>
-            <div className="col-12 stack-md">
-              <div className="stack-xs">
-                <h3 className="section-heading">{activeAudience.heading}</h3>
-                <p className="small muted" style={{ maxWidth: '62ch' }}>
-                  {activeAudience.lead}
-                </p>
-              </div>
-
-              <div className="audience-points">
-                {activeAudience.points.map((pt, idx) => (
-                  <div key={pt.title} className="audience-point-item stack-xs">
-                    <span className="font-mono xs muted">0{idx + 1}</span>
-                    <strong className="small">{pt.title}</strong>
-                    <p className="xs muted">{pt.detail}</p>
-                  </div>
-                ))}
-              </div>
-
-              {activeAudience.ctaLabel && activeAudience.ctaHref && (
-                <div>
-                  <Link
-                    href={activeAudience.ctaHref.startsWith('#') ? '/auth?next=/placement' : activeAudience.ctaHref}
-                    className="btn btn-primary"
-                    onClick={() =>
-                      trackEvent('cta_click', { location: `audience_${activeAudience.id}` })
-                    }
-                  >
-                    {activeAudience.ctaLabel}
-                  </Link>
-                </div>
-              )}
-            </div>
-          </div>
+          <ol className="how-steps">
+            {copy.how.steps.map((step, idx) => (
+              <li key={step.title} className="stack-xs">
+                <span className="font-mono xs muted">{idx + 1}</span>
+                <h3 style={{ fontSize: '1.0625rem', fontWeight: 600 }}>{step.title}</h3>
+                <p className="small muted">{step.detail}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
@@ -1040,7 +857,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 8. NARXLAR (#10) — Swiss Typographic Table + Payme/Click/Uzum + 7-day Refund */}
+      {/* 8. NARXLAR (#10) — Swiss Typographic Table + card transfer + 7-day refund */}
       <section
         id="pricing"
         ref={pricingRef}
@@ -1061,30 +878,13 @@ export function LandingPage() {
         </div>
 
         <div className="pricing-grid">
-          {livePlans.map((plan) => {
+          {/* Top-ups only make sense with a plan; they are offered on /pricing. */}
+          {livePlans.filter((plan) => plan.tier !== 'topup').map((plan) => {
             const isQuarterly =
               plan.billing_period === 'quarterly' || (plan.billing_period_days ?? 30) >= 85;
             const isHighlighted = isQuarterly || plan.code.toLowerCase().includes('premium');
             const isFree = plan.price_uzs <= 0;
-            const cadence = isFree
-              ? 'Bepul · muddatsiz'
-              : isQuarterly
-                ? '3 oylik (bittada chegirmali to‘lov)'
-                : '1 oylik obuna';
-            const features =
-              plan.features && plan.features.length > 0
-                ? plan.features
-                : [
-                    plan.daily_ai_limit != null
-                      ? `Kuniga ${plan.daily_ai_limit} ta AI mashq`
-                      : 'Cheksiz kunlik AI mashqlar',
-                    plan.speaking_minutes_limit != null
-                      ? `Oyiga ${plan.speaking_minutes_limit} ta Sprechen sessiya`
-                      : 'To‘liq Sprechen mashqlari',
-                    plan.writing_checks_limit != null
-                      ? `Oyiga ${plan.writing_checks_limit} ta Schreiben tekshiruv`
-                      : 'To‘liq Schreiben tekshiruv',
-                  ];
+            const text = getPlanText(plan, locale, formatCurrencyUZS);
 
             return (
               <div
@@ -1119,9 +919,9 @@ export function LandingPage() {
                       className="kicker"
                       style={{ color: isHighlighted ? '#FBBF24' : 'var(--accent)' }}
                     >
-                      {plan.name}
+                      {text.name}
                     </span>
-                    {plan.badge && (
+                    {text.badge && (
                       <span
                         className="tag"
                         style={
@@ -1134,7 +934,7 @@ export function LandingPage() {
                             : undefined
                         }
                       >
-                        {plan.badge}
+                        {text.badge}
                       </span>
                     )}
                   </div>
@@ -1162,9 +962,9 @@ export function LandingPage() {
                     )}
                   </div>
                   <span className="xs" style={{ color: isHighlighted ? '#CBD5E1' : 'var(--ink-muted)' }}>
-                    {cadence}
+                    {text.cadence}
                   </span>
-                  {plan.subtitle && (
+                  {text.subtitle && (
                     <p
                       className="small"
                       style={{
@@ -1172,13 +972,13 @@ export function LandingPage() {
                         color: isHighlighted ? '#E2E8F0' : 'var(--ink-muted)',
                       }}
                     >
-                      {plan.subtitle}
+                      {text.subtitle}
                     </p>
                   )}
                 </div>
 
                 <ul className="pricing-feature-list">
-                  {features.map((feat) => (
+                  {text.features.map((feat) => (
                     <li
                       key={feat}
                       className="small"
@@ -1203,7 +1003,7 @@ export function LandingPage() {
                     style={{ width: '100%' }}
                     onClick={() => trackEvent('plan_select', { plan: plan.code })}
                   >
-                    {isFree ? 'Bepul boshlash' : `${plan.name} tanlash`}
+                    {text.select}
                   </Link>
                 </div>
               </div>
@@ -1215,9 +1015,8 @@ export function LandingPage() {
         <div className="grid-12" style={{ paddingTop: '1.5rem', gap: '1rem' }}>
           <div className="col-5 row-wrap" style={{ alignItems: 'center' }}>
             <span className="xs muted">{copy.pricing.paymentLabel}</span>
-            <span className="tag">Payme</span>
-            <span className="tag">Click</span>
-            <span className="tag">Uzum</span>
+            <span className="tag">Uzcard</span>
+            <span className="tag">Humo</span>
           </div>
           <div className="col-7 disclaimer-bar" role="note">
             <span className="kicker kicker-accent">{copy.pricing.refundPolicyTitle}</span>
@@ -1226,7 +1025,7 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 9. FAQ (#12 — Ilova B: ALL 12 questions + schema.org FAQPage JSON-LD) */}
+      {/* 9. FAQ (+ schema.org FAQPage JSON-LD) */}
       <section
         id="faq"
         aria-labelledby="faq-heading"
@@ -1242,14 +1041,14 @@ export function LandingPage() {
           <div className="col-4 stack-sm landing-col-pad">
             <span className="kicker kicker-accent">{copy.faq.kicker}</span>
             <h2 id="faq-heading" className="display-title">
-              {copy.faq.heading.replace(/\d+/, String(learnerFaqItems.length))}
+              {copy.faq.heading}
             </h2>
             <p className="small muted">{copy.faq.subtitle}</p>
           </div>
 
           <div className="col-8">
             <div className="faq-list">
-              {learnerFaqItems.map((item, index) => {
+              {copy.faq.items.map((item, index) => {
                 const isOpen = openFaqId === item.id;
                 const panelId = `${item.id}-panel`;
                 const btnId = `${item.id}-btn`;
@@ -1301,31 +1100,14 @@ export function LandingPage() {
             >
               {showAllFaqMobile
                 ? `− ${copy.mobileAccordions.faqShowLess}`
-                : `+ ${copy.mobileAccordions.faqShowMore.replace(/\d+/, String(Math.max(0, learnerFaqItems.length - 5)))}`}
+                : `+ ${copy.mobileAccordions.faqShowMore.replace('{n}', String(copy.faq.items.length - 5))}`}
             </button>
           </div>
         </div>
       </section>
 
-      {/* 10. TELEGRAM LEAD MAGNET + YAKUNIY CTA (#13) */}
+      {/* 10. YAKUNIY CTA (#13) */}
       <section className="container" style={{ paddingTop: '3rem', paddingBottom: '2rem' }}>
-        <div className="panel row-between" style={{ gap: '1.25rem', marginBottom: '3rem' }}>
-          <div className="stack-xs" style={{ maxWidth: '62ch' }}>
-            <span className="kicker kicker-accent">{copy.leadMagnet.kicker}</span>
-            <h2 className="section-heading">{copy.leadMagnet.title}</h2>
-            <p className="small muted">{copy.leadMagnet.description}</p>
-          </div>
-          <a
-            href="https://t.me/doychabot?start=checklist"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-dark"
-            onClick={() => trackEvent('lead_telegram_click', { asset: 'b1_sprechen_checklist_pdf' })}
-          >
-            {copy.leadMagnet.ctaLabel}
-          </a>
-        </div>
-
         {/* Final Single CTA Block */}
         <div
           className="rule-strong-t stack-md"
@@ -1352,14 +1134,14 @@ export function LandingPage() {
       {/* 11. STICKY MOBILE CTA BAR (TZ 4 SHART — visible <768px after Hero) */}
       {showStickyCta && (
         <div className="sticky-mobile-cta" role="region" aria-label={copy.stickyMobileCta}>
-          <Link
-            href="/auth?next=/placement"
+          <a
+            href="#mini-test"
             className="btn btn-primary"
             style={{ width: '100%' }}
             onClick={() => trackEvent('cta_click', { location: 'sticky_mobile' })}
           >
             {copy.stickyMobileCta}
-          </Link>
+          </a>
         </div>
       )}
     </div>
