@@ -20,7 +20,7 @@ os.environ["OTP_MOCK_MODE"] = "true"
 os.environ["CELERY_TASK_ALWAYS_EAGER"] = "true"
 
 from app.core.config import get_settings  # noqa: E402
-from app.core.database import Base, get_db  # noqa: E402
+from app.core.database import Base, get_db, utcnow  # noqa: E402
 from app.core.idempotency import idempotency_store  # noqa: E402
 from app.core.rate_limit import rate_limiter  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -70,6 +70,7 @@ async def create_user_and_token(
     phone: str = "+998901112233",
     full_name: str = "Aziz Karimov",
     roles: list[UserRole] | None = None,
+    admin_unlocked: bool = True,
 ) -> tuple[str, str]:
     """Create a user via IdentityService and return (user_id, access_token)."""
     svc = IdentityService(db_session)
@@ -83,6 +84,10 @@ async def create_user_and_token(
         await db_session.flush()
         # Re-issue token with updated roles
         pair2 = await svc.rotate_refresh_token(pair.refresh_token)
+        if admin_unlocked:
+            session = await svc.get_active_session(pair2.session_id)
+            assert session is not None
+            session.admin_verified_at = utcnow()
         await db_session.commit()
         return str(user.id), pair2.access_token
     await db_session.commit()

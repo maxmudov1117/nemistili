@@ -873,6 +873,7 @@ class IdentityService:
         user.google_sub = None
         user.telegram_id = None
         user.telegram_username = None
+        user.admin_password_hash = None
         user.full_name = f"deleted_{anon_suffix}"
         user.is_active = False
         user.soft_delete()
