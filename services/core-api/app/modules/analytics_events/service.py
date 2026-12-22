@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -91,6 +92,15 @@ class AnalyticsService:
             "ai_cost_today_tiyin": cost_tiyin_today,
             "ai_cost_today_usd": cost_usd_today,
         }
+
+    async def count_user_ai_requests(self, user_id: uuid.UUID, *, module_code: str, since: datetime) -> int:
+        stmt = select(func.count(AIRequestLog.id)).where(
+            AIRequestLog.pseudonym_id == pseudonymize_user_id(user_id),
+            AIRequestLog.module_code == module_code,
+            AIRequestLog.status == "success",
+            AIRequestLog.created_at >= since,
+        )
+        return int((await self.db.execute(stmt)).scalar_one() or 0)
 
     async def get_user_today_ai_requests(self, user_id: uuid.UUID) -> int:
         today_start = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
